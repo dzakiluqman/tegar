@@ -104,11 +104,29 @@ def connect_websocket(ws_url: str):
         clean_url = ws_url.replace("localhost", "127.0.0.1")
         ws = websocket.WebSocket()
         ws.connect(clean_url, timeout=2.0)
+        # Drain initial snapshot message sent by FastAPI broker
+        ws.settimeout(0.05)
+        try:
+            ws.recv()
+        except Exception:
+            pass
         print(f"[WS] Connected to broker at {clean_url}", flush=True)
         return ws
     except Exception as e:
         print(f"[WS-WARN] WebSocket connection failed ({ws_url}): {e}", flush=True)
         return None
+
+def drain_ws(ws):
+    """Drain any pending frames (e.g. server PINGs) to auto-reply with PONG."""
+    if not ws:
+        return
+    try:
+        ws.settimeout(0.001)
+        ws.recv_frame()
+    except (websocket.WebSocketTimeoutException, BlockingIOError, TimeoutError, OSError):
+        pass
+    except Exception:
+        pass
 
 def run_mock_stream(ws_url: str):
     """
@@ -133,6 +151,9 @@ def run_mock_stream(ws_url: str):
                 if not ws:
                     time.sleep(1.0)
                     continue
+
+            # Process incoming control frames (e.g., PING from FastAPI/uvicorn)
+            drain_ws(ws)
 
             # Simulate natural posture transitions:
             # phase 0: AMAN (good posture: distance 45-55cm, pitch 4-9 deg)
@@ -165,7 +186,7 @@ def run_mock_stream(ws_url: str):
             print(f"[MOCK STREAM] {status:<7} | Jarak: {payload['distance']:>4.1f} cm | Pitch: {payload['pitch']:>4.1f}\u00b0 | Latency: <1ms")
             time.sleep(0.06)  # ~16Hz stream rate (~60ms)
 
-        except (websocket.WebSocketException, BrokenPipeError, ConnectionResetError) as e:
+        except (websocket.WebSocketException, OSError, ConnectionError) as e:
             print(f"[WS-ERR] Disconnected ({e}), reconnecting in 1s...")
             if ws:
                 try:
@@ -198,16 +219,24 @@ def main():
         return
 
     # Check available ports
-    available = find_candidate_ports()
-    print(f"[*] Available system COM ports: {available if available else 'None found'}")
+    all_ports = [p.device for p in serial.tools.list_ports.comports()]
+    usb_ports = [
+        p.device for p in serial.tools.list_ports.comports()
+        if p.vid is not None or "USB" in (p.hwid or "").upper() or "USB" in (p.description or "").upper()
+    ]
+    print(f"[*] Available system COM ports: {all_ports if all_ports else 'None found'}")
+    if usb_ports:
+        print(f"[*] Detected USB Serial devices: {usb_ports}")
 
     target_port = args.port
-    if target_port not in available and available:
-        print(f"[!] Warning: Configured {target_port} not found in available ports.")
-        print(f"[*] Auto-selecting available port: {available[0]}")
-        target_port = available[0]
-    elif not available:
-        print(f"[!] No hardware COM ports detected.")
+    if target_port in all_ports and (target_port in usb_ports or target_port != DEFAULT_SERIAL_PORT):
+        # Explicit user port or matching USB port
+        pass
+    elif usb_ports:
+        print(f"[!] Target {target_port} not found, auto-selecting detected USB device: {usb_ports[0]}")
+        target_port = usb_ports[0]
+    else:
+        print(f"[!] No ESP8266 / USB serial hardware detected (target {target_port} not available).")
         print(f"[*] Switching automatically to mock stream mode for development testing.")
         print(f"[*] Tip: Connect your ESP8266 and pass -p COM_PORT to connect real hardware.")
         run_mock_stream(args.ws)
@@ -241,6 +270,9 @@ def main():
                 if ws is None:
                     time.sleep(1.0)
                     continue
+
+            # Process incoming control frames (e.g., server PINGs)
+            drain_ws(ws)
 
             # 3. ZERO-LAG BUFFER MANAGEMENT
             # Check how many bytes are queued in the OS/driver serial buffer
