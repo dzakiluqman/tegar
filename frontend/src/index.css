@@ -1,15 +1,66 @@
 @import "tailwindcss";
 
 @layer base {
+  :root {
+    --tegar-dark: #28293F;
+    --tegar-accent: #9764E9;
+    --tegar-accent-hover: #864fe0;
+  }
+
   body {
-    font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Oxygen, Ubuntu, Cantarell, sans-serif;
+    font-family: 'Poppins', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Oxygen, Ubuntu, Cantarell, sans-serif;
     background-color: #09090b;
     color: #f4f4f5;
+  }
+
+  h1, h2, h3, h4, h5, h6, input, button, select, textarea, label {
+    font-family: 'Poppins', sans-serif;
   }
   
   .font-mono {
     font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
   }
+}
+
+/* Custom TEGAR Gradients & Accents */
+.bg-tegar-gradient {
+  background: linear-gradient(135deg, #28293F 0%, #9764E9 100%);
+}
+
+.bg-tegar-gradient-h {
+  background: linear-gradient(90deg, #28293F 0%, #9764E9 100%);
+}
+
+.bg-tegar-gradient-hover:hover {
+  background: linear-gradient(135deg, #1c1d2e 0%, #8751de 100%);
+}
+
+.text-tegar-gradient {
+  background: linear-gradient(135deg, #28293F 0%, #9764E9 100%);
+  -webkit-background-clip: text;
+  -webkit-text-fill-color: transparent;
+}
+
+.text-tegar-gradient-light {
+  background: linear-gradient(135deg, #a78bfa 0%, #c4b5fd 100%);
+  -webkit-background-clip: text;
+  -webkit-text-fill-color: transparent;
+}
+
+/* Smooth Form View Transitions */
+@keyframes fadeInSlide {
+  0% {
+    opacity: 0;
+    transform: translateY(10px) scale(0.99);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.animate-auth-fade {
+  animation: fadeInSlide 0.35s cubic-bezier(0.16, 1, 0.3, 1) forwards;
 }
 
 /* Custom subtle scrollbar */
