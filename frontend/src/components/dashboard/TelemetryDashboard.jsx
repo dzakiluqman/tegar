@@ -664,146 +664,193 @@ export default function TelemetryDashboard() {
         </aside>
 
         {/* Main Dashboard Area */}
-        <div className="flex-1 w-full space-y-6">
-          {/* Header Row: Dashboard Title/Subtitle and Recalibration Button Placed Together on the Left */}
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-            <div className="flex flex-col sm:flex-row sm:items-center gap-4 sm:gap-6">
-              <div>
-                <h1 className="text-2xl sm:text-3xl font-bold tracking-tight">Dashboard</h1>
-                <p className={`text-xs sm:text-sm ${theme.muted} mt-0.5`}>
-                  Real-time monitoring for your ergonomic devices
-                </p>
+        <div className="flex-1 w-full grid grid-cols-1 lg:grid-cols-12 gap-6 items-stretch">
+          {/* ====================================================
+              LEFT COLUMN (7 cols): Header + Distance & Pitch + Graph
+          ==================================================== */}
+          <div className="lg:col-span-7 xl:col-span-8 flex flex-col gap-6 justify-between">
+            {/* Top Sub-Section: Header + Distance & Pitch */}
+            <div className="flex flex-col gap-4">
+              {/* Header Row: Dashboard Title/Subtitle on Left, Recalibration Button on Right (directly above Pitch!) */}
+              <div className="w-full flex items-center justify-between gap-4">
+                <div>
+                  <h1 className="text-2xl sm:text-3xl font-bold tracking-tight">Dashboard</h1>
+                  <p className={`text-xs sm:text-sm ${theme.muted} mt-0.5`}>
+                    Real-time monitoring for your ergonomic devices
+                  </p>
+                </div>
+
+                {/* Recalibration Button: Sits above Pitch, directly to the left of AI MediaPipe Pose Stream! */}
+                <button
+                  onClick={handleRecalibrate}
+                  disabled={isRecalibrating}
+                  className="rounded-full px-7 py-2.5 bg-gradient-to-r from-[#28293F] to-[#9764E9] text-white text-sm font-medium hover:brightness-110 active:scale-95 transition-all duration-200 shadow-lg shadow-[#9764E9]/30 border border-purple-400/25 flex items-center justify-center gap-2 cursor-pointer shrink-0 disabled:opacity-75"
+                >
+                  <RefreshCw className={`w-4 h-4 ${isRecalibrating ? 'animate-spin' : ''}`} />
+                  <span>{isRecalibrating ? 'Recalibrating...' : 'Recalibration'}</span>
+                </button>
               </div>
 
-              {/* Recalibration Button: Placed on the Left Beside Title Block */}
-              <button
-                onClick={handleRecalibrate}
-                disabled={isRecalibrating}
-                className="rounded-full px-6 py-2.5 bg-gradient-to-r from-[#28293F] to-[#9764E9] text-white text-sm font-medium hover:brightness-110 active:scale-95 transition-all duration-200 shadow-lg shadow-[#9764E9]/30 border border-purple-400/25 flex items-center justify-center gap-2 cursor-pointer shrink-0 disabled:opacity-75 self-start sm:self-center"
-              >
-                <RefreshCw className={`w-4 h-4 ${isRecalibrating ? 'animate-spin' : ''}`} />
-                <span>{isRecalibrating ? 'Recalibrating...' : 'Recalibration'}</span>
-              </button>
+              {/* Row of 2 Cards: Distance (Col 1) and Pitch (Col 2) */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-6 items-stretch">
+                {/* CARD 1: Distance (HC-SR04) */}
+                <div
+                  className={`rounded-3xl p-6 border ${theme.card} backdrop-blur-md flex flex-col justify-between h-full`}
+                >
+                  {/* Card Header */}
+                  <div className="flex items-center justify-between">
+                    <div className="flex items-center gap-2">
+                      <SensorGlyph className="w-4 h-4 text-[#9764E9]" />
+                      <span className="font-medium text-sm sm:text-base">Distance</span>
+                    </div>
+                    <span
+                      className={`text-[11px] font-mono border rounded-full px-2.5 py-0.5 ${theme.badge}`}
+                    >
+                      HC-SR04
+                    </span>
+                  </div>
+
+                  {/* Main Metric */}
+                  <div className="my-5">
+                    <div className="flex items-baseline">
+                      <span className="text-5xl font-light tracking-tight">
+                        {distance.toFixed(1)}
+                      </span>
+                      <span className={`text-xl font-light ml-1.5 ${theme.muted}`}>cm</span>
+                    </div>
+                    <p className={`text-xs ${theme.muted} mt-1`}>
+                      Distance from head to screen
+                    </p>
+                  </div>
+
+                  {/* Color-Coded Horizontal Range Bar */}
+                  <div className="w-full">
+                    {/* Ticks Above Bar */}
+                    <div className="relative text-[10px] text-slate-400 font-mono mb-1.5 h-3.5">
+                      <span className="absolute left-0">0 cm</span>
+                      <span className="absolute left-[31.25%] -translate-x-1/2">25 cm</span>
+                      <span className="absolute left-[56.25%] -translate-x-1/2">45 cm</span>
+                    </div>
+
+                    {/* Bar Track with 3 Segments */}
+                    <div className="relative w-full h-2.5 rounded-full overflow-visible flex items-center">
+                      <div className="w-full h-full rounded-full overflow-hidden flex">
+                        {/* Red Zone (0 - 25 cm) */}
+                        <div className="w-[31.25%] bg-[#ef4444] h-full" />
+                        {/* Orange Zone (25 - 45 cm) */}
+                        <div className="w-[25%] bg-[#f97316] h-full" />
+                        {/* Green Zone (45 - 80+ cm) */}
+                        <div className="flex-1 bg-[#10b981] h-full" />
+                      </div>
+
+                      {/* White Position Indicator Dot */}
+                      <div
+                        className="absolute top-1/2 -translate-y-1/2 w-3.5 h-3.5 rounded-full bg-white ring-4 ring-white/20 shadow-md transition-all duration-300 -translate-x-1/2 pointer-events-none"
+                        style={{ left: `${distPercent}%` }}
+                      />
+                    </div>
+
+                    {/* Min/Max Labels Below Bar */}
+                    <div className="flex justify-between items-center text-[10px] text-slate-400 font-mono mt-3">
+                      <span>Min: 10.0 cm</span>
+                      <span>Max: 57.9 cm</span>
+                    </div>
+                  </div>
+                </div>
+
+                {/* CARD 2: Pitch (MPU-6050) */}
+                <div
+                  className={`rounded-3xl p-6 border ${theme.card} backdrop-blur-md flex flex-col justify-between h-full`}
+                >
+                  {/* Card Header */}
+                  <div className="flex items-center justify-between">
+                    <div className="flex items-center gap-2">
+                      <SensorGlyph className="w-4 h-4 text-[#9764E9]" />
+                      <span className="font-medium text-sm sm:text-base">Pitch</span>
+                    </div>
+                    <span
+                      className={`text-[11px] font-mono border rounded-full px-2.5 py-0.5 ${theme.badge}`}
+                    >
+                      MPU-6050
+                    </span>
+                  </div>
+
+                  {/* Main Metric */}
+                  <div className="my-3">
+                    <div className="flex items-baseline">
+                      <span className="text-5xl font-light tracking-tight">
+                        {pitch.toFixed(1)}
+                      </span>
+                      <span className={`text-base font-light ml-1.5 ${theme.muted}`}>
+                        ° (degree)
+                      </span>
+                    </div>
+                    <p className={`text-xs ${theme.muted} mt-1`}>
+                      Distance from head to screen
+                    </p>
+                  </div>
+
+                  {/* Semicircular Gauge Arc */}
+                  <PitchGauge pitch={pitch} isDark={isDark} />
+
+                  {/* Min/Max Labels Below Gauge */}
+                  <div className="flex justify-between items-center text-[10px] text-slate-400 font-mono mt-2">
+                    <span>Min: 10.0 cm</span>
+                    <span>Max: 57.9 cm</span>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            {/* Bottom Card: Real-Time Graph (Dual Sensor) */}
+            <div
+              className={`rounded-3xl p-6 border ${theme.card} backdrop-blur-md flex flex-col justify-between`}
+            >
+              {/* Header */}
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 mb-4">
+                <div className="flex items-center gap-2">
+                  <SensorGlyph className="w-4 h-4 text-[#9764E9]" />
+                  <span className="font-medium text-sm sm:text-base">
+                    Real-Time Graph (Dual Sensor)
+                  </span>
+                </div>
+
+                {/* Dual Legends */}
+                <div className="flex items-center gap-3 text-xs font-mono">
+                  <div className="flex items-center gap-1.5">
+                    <span className="w-2.5 h-2.5 rounded-full bg-[#06b6d4]" />
+                    <span className={theme.muted}>Distance</span>
+                  </div>
+                  <div className="flex items-center gap-1.5">
+                    <span className="w-2.5 h-2.5 rounded-full bg-[#a855f7]" />
+                    <span className={theme.muted}>Pitch</span>
+                  </div>
+                </div>
+              </div>
+
+              {/* Graph Visualization */}
+              <DualSensorGraph
+                isDark={isDark}
+                hoveredPoint={hoveredGraphPoint}
+                setHoveredPoint={setHoveredGraphPoint}
+              />
+
+              {/* X-Axis Time Marks */}
+              <div className="flex justify-between items-center text-[11px] font-mono mt-3 pt-2 border-t border-slate-800/40">
+                <span className="text-slate-500">-60 detik</span>
+                <span className="text-slate-500">-45 detik</span>
+                <span className="text-slate-500">-30 detik</span>
+                <span className="text-slate-500">-15 detik</span>
+                <span className="text-emerald-400 font-semibold">Sekarang (0s)</span>
+              </div>
             </div>
           </div>
 
-          {/* Bento-Grid Layout (3 Columns Row 1, 2 Columns Row 2) */}
-          <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 items-stretch">
-            {/* ====================================================
-                ROW 1 - CARD 1: Distance (HC-SR04)
-            ==================================================== */}
-            <div
-              className={`rounded-3xl p-6 border ${theme.card} backdrop-blur-md flex flex-col justify-between h-full`}
-            >
-              {/* Card Header */}
-              <div className="flex items-center justify-between">
-                <div className="flex items-center gap-2">
-                  <SensorGlyph className="w-4 h-4 text-[#9764E9]" />
-                  <span className="font-medium text-sm sm:text-base">Distance</span>
-                </div>
-                <span
-                  className={`text-[11px] font-mono border rounded-full px-2.5 py-0.5 ${theme.badge}`}
-                >
-                  HC-SR04
-                </span>
-              </div>
-
-              {/* Main Metric */}
-              <div className="my-5">
-                <div className="flex items-baseline">
-                  <span className="text-5xl font-light tracking-tight">
-                    {distance.toFixed(1)}
-                  </span>
-                  <span className={`text-xl font-light ml-1.5 ${theme.muted}`}>cm</span>
-                </div>
-                <p className={`text-xs ${theme.muted} mt-1`}>
-                  Distance from head to screen
-                </p>
-              </div>
-
-              {/* Color-Coded Horizontal Range Bar */}
-              <div className="w-full">
-                {/* Ticks Above Bar */}
-                <div className="relative text-[10px] text-slate-400 font-mono mb-1.5 h-3.5">
-                  <span className="absolute left-0">0 cm</span>
-                  <span className="absolute left-[31.25%] -translate-x-1/2">25 cm</span>
-                  <span className="absolute left-[56.25%] -translate-x-1/2">45 cm</span>
-                </div>
-
-                {/* Bar Track with 3 Segments */}
-                <div className="relative w-full h-2.5 rounded-full overflow-visible flex items-center">
-                  <div className="w-full h-full rounded-full overflow-hidden flex">
-                    {/* Red Zone (0 - 25 cm) */}
-                    <div className="w-[31.25%] bg-[#ef4444] h-full" />
-                    {/* Orange Zone (25 - 45 cm) */}
-                    <div className="w-[25%] bg-[#f97316] h-full" />
-                    {/* Green Zone (45 - 80+ cm) */}
-                    <div className="flex-1 bg-[#10b981] h-full" />
-                  </div>
-
-                  {/* White Position Indicator Dot */}
-                  <div
-                    className="absolute top-1/2 -translate-y-1/2 w-3.5 h-3.5 rounded-full bg-white ring-4 ring-white/20 shadow-md transition-all duration-300 -translate-x-1/2 pointer-events-none"
-                    style={{ left: `${distPercent}%` }}
-                  />
-                </div>
-
-                {/* Min/Max Labels Below Bar */}
-                <div className="flex justify-between items-center text-[10px] text-slate-400 font-mono mt-3">
-                  <span>Min: 10.0 cm</span>
-                  <span>Max: 57.9 cm</span>
-                </div>
-              </div>
-            </div>
-
-            {/* ====================================================
-                ROW 1 - CARD 2: Pitch (MPU-6050)
-            ==================================================== */}
-            <div
-              className={`rounded-3xl p-6 border ${theme.card} backdrop-blur-md flex flex-col justify-between h-full`}
-            >
-              {/* Card Header */}
-              <div className="flex items-center justify-between">
-                <div className="flex items-center gap-2">
-                  <SensorGlyph className="w-4 h-4 text-[#9764E9]" />
-                  <span className="font-medium text-sm sm:text-base">Pitch</span>
-                </div>
-                <span
-                  className={`text-[11px] font-mono border rounded-full px-2.5 py-0.5 ${theme.badge}`}
-                >
-                  MPU-6050
-                </span>
-              </div>
-
-              {/* Main Metric */}
-              <div className="my-3">
-                <div className="flex items-baseline">
-                  <span className="text-5xl font-light tracking-tight">
-                    {pitch.toFixed(1)}
-                  </span>
-                  <span className={`text-base font-light ml-1.5 ${theme.muted}`}>
-                    ° (degree)
-                  </span>
-                </div>
-                <p className={`text-xs ${theme.muted} mt-1`}>
-                  Distance from head to screen
-                </p>
-              </div>
-
-              {/* Semicircular Gauge Arc */}
-              <PitchGauge pitch={pitch} isDark={isDark} />
-
-              {/* Min/Max Labels Below Gauge */}
-              <div className="flex justify-between items-center text-[10px] text-slate-400 font-mono mt-2">
-                <span>Min: 10.0 cm</span>
-                <span>Max: 57.9 cm</span>
-              </div>
-            </div>
-
-            {/* ====================================================
-                ROW 1 - CARD 3: AI MediaPipe Pose Stream (OV3660)
-                Cleanly Aligned with Distance and Pitch Cards
-            ==================================================== */}
+          {/* ====================================================
+              RIGHT COLUMN (5 cols): AI Pose Stream (Top) + Logs (Bottom)
+          ==================================================== */}
+          <div className="lg:col-span-5 xl:col-span-4 flex flex-col gap-6 justify-between">
+            {/* CARD 3: AI MediaPipe Pose Stream (OV3660) - Starts at the top row! */}
             <div
               className={`rounded-3xl p-6 border ${theme.card} backdrop-blur-md flex flex-col justify-between h-full`}
             >
@@ -870,58 +917,9 @@ export default function TelemetryDashboard() {
               </div>
             </div>
 
-            {/* ====================================================
-                ROW 2 - CARD 1: Real-Time Graph (Dual Sensor)
-                Spans 2 Columns (under Distance & Pitch)
-            ==================================================== */}
+            {/* CARD 5: Logs (HC-SR04) - Sits in bottom row under Pose Stream */}
             <div
-              className={`lg:col-span-2 rounded-3xl p-6 border ${theme.card} backdrop-blur-md flex flex-col justify-between`}
-            >
-              {/* Header */}
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 mb-4">
-                <div className="flex items-center gap-2">
-                  <SensorGlyph className="w-4 h-4 text-[#9764E9]" />
-                  <span className="font-medium text-sm sm:text-base">
-                    Real-Time Graph (Dual Sensor)
-                  </span>
-                </div>
-
-                {/* Dual Legends */}
-                <div className="flex items-center gap-3 text-xs font-mono">
-                  <div className="flex items-center gap-1.5">
-                    <span className="w-2.5 h-2.5 rounded-full bg-[#06b6d4]" />
-                    <span className={theme.muted}>Distance</span>
-                  </div>
-                  <div className="flex items-center gap-1.5">
-                    <span className="w-2.5 h-2.5 rounded-full bg-[#a855f7]" />
-                    <span className={theme.muted}>Pitch</span>
-                  </div>
-                </div>
-              </div>
-
-              {/* Graph Visualization */}
-              <DualSensorGraph
-                isDark={isDark}
-                hoveredPoint={hoveredGraphPoint}
-                setHoveredPoint={setHoveredGraphPoint}
-              />
-
-              {/* X-Axis Time Marks */}
-              <div className="flex justify-between items-center text-[11px] font-mono mt-3 pt-2 border-t border-slate-800/40">
-                <span className="text-slate-500">-60 detik</span>
-                <span className="text-slate-500">-45 detik</span>
-                <span className="text-slate-500">-30 detik</span>
-                <span className="text-slate-500">-15 detik</span>
-                <span className="text-emerald-400 font-semibold">Sekarang (0s)</span>
-              </div>
-            </div>
-
-            {/* ====================================================
-                ROW 2 - CARD 2: Logs (HC-SR04)
-                Spans 1 Column (under AI MediaPipe Pose Stream)
-            ==================================================== */}
-            <div
-              className={`lg:col-span-1 rounded-3xl p-6 border ${theme.card} backdrop-blur-md flex flex-col justify-between`}
+              className={`rounded-3xl p-6 border ${theme.card} backdrop-blur-md flex flex-col justify-between h-full`}
             >
               {/* Header */}
               <div className="flex items-center justify-between mb-3">
