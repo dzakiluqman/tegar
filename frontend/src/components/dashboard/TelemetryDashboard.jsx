@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef, useCallback } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import {
   Bell,
   Sun,
@@ -9,12 +9,6 @@ import {
   RefreshCw,
   Camera,
   CameraOff,
-  User,
-  Shield,
-  Activity,
-  CheckCircle2,
-  AlertTriangle,
-  X,
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 
@@ -44,7 +38,6 @@ function PitchGauge({ pitch = 6.3, isDark = true }) {
   // Green zone: 180° to 125°
   // Orange zone: 125° to 55°
   // Red zone: 55° to 0°
-  // Pitch angle maps 0° -> 180° (needle left), 45° -> 0° (needle right)
   const clampedPitch = Math.max(0, Math.min(45, pitch));
   const needleAngle = 180 - (clampedPitch / 45) * 180;
   const needleRad = (needleAngle * Math.PI) / 180;
@@ -99,12 +92,7 @@ function PitchGauge({ pitch = 6.3, isDark = true }) {
           fill={isDark ? '#ffffff' : '#1e293b'}
           className="shadow-sm"
         />
-        <circle
-          cx="100"
-          cy="85"
-          r="2"
-          fill="#9764E9"
-        />
+        <circle cx="100" cy="85" r="2" fill="#9764E9" />
       </svg>
     </div>
   );
@@ -112,14 +100,9 @@ function PitchGauge({ pitch = 6.3, isDark = true }) {
 
 // Real-Time Dual Sensor Spline Graph (HC-SR04 & MPU-6050)
 function DualSensorGraph({ isDark = true, hoveredPoint, setHoveredPoint }) {
-  // SVG Coordinates setup: 5 points corresponding to:
-  // -60 detik (x: 40), -45 detik (x: 160), -30 detik (x: 290), -15 detik (x: 420), Sekarang 0s (x: 550)
-  // Distance curve values (Y scale ~ 40px to 140px, where lower Y is higher distance)
-  // Pitch curve values (Y scale ~ 60px to 210px, peak at -30s: 24.5° -> Y: 75)
   const width = 590;
   const height = 180;
 
-  // Key curve coordinates
   const distancePoints = [
     { x: 30, y: 110, dist: 49.0, pitch: 6.0, time: '14:19:42', label: '-60 detik' },
     { x: 160, y: 104, dist: 50.8, pitch: 7.8, time: '14:19:57', label: '-45 detik' },
@@ -128,7 +111,6 @@ function DualSensorGraph({ isDark = true, hoveredPoint, setHoveredPoint }) {
     { x: 555, y: 108, dist: 49.5, pitch: 6.3, time: '14:20:42', label: 'Sekarang (0s)' },
   ];
 
-  // Pitch curve coordinates
   const pitchPoints = [
     { x: 30, y: 155 },
     { x: 160, y: 148 },
@@ -137,11 +119,12 @@ function DualSensorGraph({ isDark = true, hoveredPoint, setHoveredPoint }) {
     { x: 555, y: 140 },
   ];
 
-  // Smooth bezier paths
-  const distancePath = 'M 30 110 C 100 110, 100 104, 160 104 C 220 104, 230 96, 290 96 C 350 96, 360 102, 420 102 C 480 102, 490 108, 555 108';
+  const distancePath =
+    'M 30 110 C 100 110, 100 104, 160 104 C 220 104, 230 96, 290 96 C 350 96, 360 102, 420 102 C 480 102, 490 108, 555 108';
   const distanceArea = `${distancePath} L 555 180 L 30 180 Z`;
 
-  const pitchPath = 'M 30 155 C 90 155, 110 148, 160 148 C 220 148, 240 75, 290 75 C 340 75, 360 142, 420 142 C 480 142, 500 140, 555 140';
+  const pitchPath =
+    'M 30 155 C 90 155, 110 148, 160 148 C 220 148, 240 75, 290 75 C 340 75, 360 142, 420 142 C 480 142, 500 140, 555 140';
   const pitchArea = `${pitchPath} L 555 180 L 30 180 Z`;
 
   const activePoint = distancePoints[hoveredPoint ?? 2];
@@ -149,42 +132,56 @@ function DualSensorGraph({ isDark = true, hoveredPoint, setHoveredPoint }) {
 
   return (
     <div className="relative w-full overflow-hidden select-none">
-      <svg
-        viewBox={`0 0 ${width} ${height}`}
-        className="w-full h-44 sm:h-52 overflow-visible"
-      >
+      <svg viewBox={`0 0 ${width} ${height}`} className="w-full h-44 sm:h-52 overflow-visible">
         <defs>
-          {/* Cyan Glow Area Gradient */}
           <linearGradient id="cyanGradient" x1="0" y1="0" x2="0" y2="1">
             <stop offset="0%" stopColor="#06b6d4" stopOpacity="0.25" />
             <stop offset="100%" stopColor="#06b6d4" stopOpacity="0.0" />
           </linearGradient>
 
-          {/* Purple Glow Area Gradient */}
           <linearGradient id="purpleGradient" x1="0" y1="0" x2="0" y2="1">
             <stop offset="0%" stopColor="#9764E9" stopOpacity="0.32" />
             <stop offset="100%" stopColor="#9764E9" stopOpacity="0.0" />
           </linearGradient>
-
-          {/* Glowing Filter */}
-          <filter id="glowPurple" x="-20%" y="-20%" width="140%" height="140%">
-            <feGaussianBlur stdDeviation="3" result="blur" />
-            <feComposite in="SourceGraphic" in2="blur" operator="over" />
-          </filter>
         </defs>
 
-        {/* Subtle Horizontal Reference Grid Lines */}
-        <line x1="30" y1="50" x2="555" y2="50" stroke={isDark ? '#232438' : '#e2e8f0'} strokeWidth="1" strokeDasharray="4 4" opacity="0.4" />
-        <line x1="30" y1="100" x2="555" y2="100" stroke={isDark ? '#232438' : '#e2e8f0'} strokeWidth="1" strokeDasharray="4 4" opacity="0.4" />
-        <line x1="30" y1="150" x2="555" y2="150" stroke={isDark ? '#232438' : '#e2e8f0'} strokeWidth="1" strokeDasharray="4 4" opacity="0.4" />
+        {/* Grid reference lines */}
+        <line
+          x1="30"
+          y1="50"
+          x2="555"
+          y2="50"
+          stroke={isDark ? '#232438' : '#e2e8f0'}
+          strokeWidth="1"
+          strokeDasharray="4 4"
+          opacity="0.4"
+        />
+        <line
+          x1="30"
+          y1="100"
+          x2="555"
+          y2="100"
+          stroke={isDark ? '#232438' : '#e2e8f0'}
+          strokeWidth="1"
+          strokeDasharray="4 4"
+          opacity="0.4"
+        />
+        <line
+          x1="30"
+          y1="150"
+          x2="555"
+          y2="150"
+          stroke={isDark ? '#232438' : '#e2e8f0'}
+          strokeWidth="1"
+          strokeDasharray="4 4"
+          opacity="0.4"
+        />
 
-        {/* Cyan Distance Area Fill */}
+        {/* Area Fills */}
         <path d={distanceArea} fill="url(#cyanGradient)" />
-
-        {/* Purple Pitch Area Fill */}
         <path d={pitchArea} fill="url(#purpleGradient)" />
 
-        {/* Vertical Reference Guide line at active point */}
+        {/* Vertical Guide */}
         <line
           x1={activePoint.x}
           y1="20"
@@ -196,7 +193,7 @@ function DualSensorGraph({ isDark = true, hoveredPoint, setHoveredPoint }) {
           opacity="0.8"
         />
 
-        {/* Distance Line (Cyan) */}
+        {/* Spline Lines */}
         <path
           d={distancePath}
           fill="none"
@@ -204,8 +201,6 @@ function DualSensorGraph({ isDark = true, hoveredPoint, setHoveredPoint }) {
           strokeWidth="2.5"
           strokeLinecap="round"
         />
-
-        {/* Pitch Line (Purple) */}
         <path
           d={pitchPath}
           fill="none"
@@ -214,15 +209,14 @@ function DualSensorGraph({ isDark = true, hoveredPoint, setHoveredPoint }) {
           strokeLinecap="round"
         />
 
-        {/* Endpoint Node on Cyan Line (Sekarang) */}
-        <circle cx="555" cy="108" r="4.5" fill="#22d3ee" className="shadow-lg" />
+        {/* Endpoint Nodes */}
+        <circle cx="555" cy="108" r="4.5" fill="#22d3ee" />
         <circle cx="555" cy="108" r="8" fill="#22d3ee" fillOpacity="0.25" />
 
-        {/* Endpoint Node on Pitch Line (Sekarang) */}
-        <circle cx="555" cy="140" r="4.5" fill="#a855f7" className="shadow-lg" />
+        <circle cx="555" cy="140" r="4.5" fill="#a855f7" />
         <circle cx="555" cy="140" r="8" fill="#a855f7" fillOpacity="0.25" />
 
-        {/* Interactive Peak Marker Node at -30 detik */}
+        {/* Peak Node Marker at active point */}
         <circle
           cx={activePoint.x}
           cy={activePitchY}
@@ -232,15 +226,9 @@ function DualSensorGraph({ isDark = true, hoveredPoint, setHoveredPoint }) {
           strokeWidth="3"
           className="shadow-xl cursor-pointer"
         />
-        <circle
-          cx={activePoint.x}
-          cy={activePitchY}
-          r="9"
-          fill="#9764E9"
-          fillOpacity="0.3"
-        />
+        <circle cx={activePoint.x} cy={activePitchY} r="9" fill="#9764E9" fillOpacity="0.3" />
 
-        {/* Clickable Hover Zones for Interactive Nodes */}
+        {/* Hover detection zones */}
         {distancePoints.map((pt, idx) => (
           <rect
             key={pt.label}
@@ -255,7 +243,7 @@ function DualSensorGraph({ isDark = true, hoveredPoint, setHoveredPoint }) {
         ))}
       </svg>
 
-      {/* Floating Exact Tooltip matching reference screenshot */}
+      {/* Floating Tooltip matching reference design */}
       <div
         className="absolute top-1 pointer-events-none transition-all duration-200 transform -translate-x-1/2 z-10"
         style={{ left: `${(activePoint.x / width) * 100}%` }}
@@ -265,9 +253,7 @@ function DualSensorGraph({ isDark = true, hoveredPoint, setHoveredPoint }) {
             isDark ? 'bg-[#161726]/95 text-slate-200' : 'bg-slate-900/95 text-slate-100'
           }`}
         >
-          <div className="text-[11px] text-slate-400 mb-1">
-            Time: {activePoint.time}
-          </div>
+          <div className="text-[11px] text-slate-400 mb-1">Time: {activePoint.time}</div>
           <div className="flex items-center gap-2">
             <span className="text-slate-300">Jarak:</span>
             <span className="font-semibold text-[#22d3ee]">{activePoint.dist.toFixed(1)} cm</span>
@@ -293,6 +279,8 @@ export default function TelemetryDashboard() {
     return saved !== 'light';
   });
 
+  const [logoError, setLogoError] = useState(false);
+
   // Navigation tab state
   const navTabs = ['Overview', 'Insights', 'History', 'Devices', 'Preferences'];
   const [activeTab, setActiveTab] = useState('Overview');
@@ -302,15 +290,14 @@ export default function TelemetryDashboard() {
   const [isNotificationsOpen, setIsNotificationsOpen] = useState(false);
   const [hoveredGraphPoint, setHoveredGraphPoint] = useState(2); // default -30 detik
   const [isRecalibrating, setIsRecalibrating] = useState(false);
-  const [recalibrateSuccess, setRecalibrateSuccess] = useState(false);
   const [cameraActive, setCameraActive] = useState(false);
 
-  // Real-Time Sensor Telemetry (initial values match reference mock)
+  // Real-Time Sensor Telemetry
   const [distance, setDistance] = useState(49.5);
   const [pitch, setPitch] = useState(6.3);
   const [latencyMs, setLatencyMs] = useState(22);
 
-  // Audit Logs (HC-SR04) matching reference container
+  // Audit Logs (HC-SR04)
   const [logs, setLogs] = useState([
     {
       id: 1,
@@ -425,7 +412,9 @@ export default function TelemetryDashboard() {
       setCameraActive(false);
     } else {
       try {
-        const stream = await navigator.mediaDevices.getUserMedia({ video: { width: 640, height: 480 } });
+        const stream = await navigator.mediaDevices.getUserMedia({
+          video: { width: 640, height: 480 },
+        });
         if (videoRef.current) {
           videoRef.current.srcObject = stream;
           videoRef.current.play();
@@ -440,11 +429,9 @@ export default function TelemetryDashboard() {
   // Recalibration Action
   const handleRecalibrate = () => {
     setIsRecalibrating(true);
-    setRecalibrateSuccess(false);
 
     setTimeout(() => {
       setIsRecalibrating(false);
-      setRecalibrateSuccess(true);
       setDistance(49.5);
       setPitch(6.3);
 
@@ -455,8 +442,6 @@ export default function TelemetryDashboard() {
         desc: 'Recalibration executed: Ergonomic offsets re-zeroed (Distance: 49.5cm, Pitch: 6.3°)',
       };
       setLogs((prev) => [newLog, ...prev.slice(0, 30)]);
-
-      setTimeout(() => setRecalibrateSuccess(false), 2500);
     }, 600);
   };
 
@@ -469,7 +454,7 @@ export default function TelemetryDashboard() {
 
   // Theming classes
   const theme = {
-    bg: isDark ? 'bg-[#0c0d14]' : 'bg-[#f4f6fa]',
+    bg: isDark ? 'bg-[#090d16]' : 'bg-[#f4f6fa]',
     text: isDark ? 'text-white' : 'text-slate-900',
     card: isDark
       ? 'bg-[#13141f]/95 border-[#232438]/90 text-white shadow-xl shadow-black/30'
@@ -500,21 +485,22 @@ export default function TelemetryDashboard() {
       <header className="w-full flex flex-col md:flex-row items-center justify-between gap-4 mb-8">
         {/* Left: Brand Logo + Pill Tabs */}
         <div className="flex items-center gap-4 sm:gap-6 flex-wrap w-full md:w-auto">
-          {/* TEGAR Logo with Gradient Background */}
-          <div className="w-12 h-12 rounded-full overflow-hidden flex items-center justify-center bg-gradient-to-br from-[#28293F] to-[#9764E9] shadow-lg shadow-[#9764E9]/25 shrink-0 ring-1 ring-purple-400/30">
-            <img
-              src="/assets/logo tegar background gradient.png"
-              alt="TEGAR Logo"
-              className="w-full h-full object-cover"
-              onError={(e) => {
-                e.currentTarget.style.display = 'none';
-              }}
-            />
-            <span className="font-bold text-white text-lg">T</span>
+          {/* TEGAR Logo with Gradient Background - Perfectly Centered & Sized */}
+          <div className="w-11 h-11 rounded-full overflow-hidden flex items-center justify-center bg-gradient-to-br from-[#28293F] to-[#9764E9] shadow-md shadow-[#9764E9]/20 shrink-0 border border-purple-400/20">
+            {!logoError ? (
+              <img
+                src="/assets/logo tegar background gradient.png"
+                alt="TEGAR Logo"
+                className="w-full h-full object-cover"
+                onError={() => setLogoError(true)}
+              />
+            ) : (
+              <span className="font-bold text-white text-base">T</span>
+            )}
           </div>
 
-          {/* Navigation Pill Tabs */}
-          <nav className="flex items-center gap-2 overflow-x-auto py-1">
+          {/* Navigation Pill Tabs - Clean Rounded Pills Without Square Bounding Artifacts */}
+          <nav className="flex items-center gap-2.5 p-0.5">
             {navTabs.map((tab) => {
               const isActive = activeTab === tab;
               return (
@@ -523,7 +509,7 @@ export default function TelemetryDashboard() {
                   onClick={() => setActiveTab(tab)}
                   className={`rounded-full px-5 py-2 text-sm font-medium transition-all duration-200 cursor-pointer whitespace-nowrap ${
                     isActive
-                      ? 'bg-gradient-to-r from-[#28293F] to-[#9764E9] text-white shadow-lg shadow-[#9764E9]/30 border border-purple-400/30 ring-1 ring-purple-400/20'
+                      ? 'bg-gradient-to-r from-[#28293F] to-[#9764E9] text-white border border-purple-400/30 shadow-[0_2px_12px_rgba(151,100,233,0.3)]'
                       : `${theme.navInactive} border`
                   }`}
                 >
@@ -543,9 +529,7 @@ export default function TelemetryDashboard() {
                 setIsNotificationsOpen(!isNotificationsOpen);
                 setIsProfileOpen(false);
               }}
-              className={`w-10 h-10 rounded-full border flex items-center justify-center transition-all cursor-pointer relative ${
-                theme.navInactive
-              }`}
+              className={`w-10 h-10 rounded-full border flex items-center justify-center transition-all cursor-pointer relative ${theme.navInactive}`}
               title="Notifikasi"
             >
               <Bell className="w-4 h-4" />
@@ -599,8 +583,16 @@ export default function TelemetryDashboard() {
 
             {/* Inactive Side Icons */}
             <div className="absolute inset-0 flex items-center justify-between px-2.5 pointer-events-none">
-              <Moon className={`w-3.5 h-3.5 transition-opacity ${isDark ? 'opacity-0' : 'opacity-40 text-slate-600'}`} />
-              <Sun className={`w-3.5 h-3.5 transition-opacity ${isDark ? 'opacity-40 text-slate-400' : 'opacity-0'}`} />
+              <Moon
+                className={`w-3.5 h-3.5 transition-opacity ${
+                  isDark ? 'opacity-0' : 'opacity-40 text-slate-600'
+                }`}
+              />
+              <Sun
+                className={`w-3.5 h-3.5 transition-opacity ${
+                  isDark ? 'opacity-40 text-slate-400' : 'opacity-0'
+                }`}
+              />
             </div>
           </div>
 
@@ -611,9 +603,7 @@ export default function TelemetryDashboard() {
                 setIsProfileOpen(!isProfileOpen);
                 setIsNotificationsOpen(false);
               }}
-              className={`rounded-full border flex items-center gap-2.5 py-1.5 pl-1.5 pr-3.5 cursor-pointer transition-all duration-200 ${
-                theme.navInactive
-              }`}
+              className={`rounded-full border flex items-center gap-2.5 py-1.5 pl-1.5 pr-3.5 cursor-pointer transition-all duration-200 ${theme.navInactive}`}
             >
               <div className="w-7 h-7 rounded-full bg-gradient-to-br from-[#7c3aed] to-[#9764E9] text-white font-semibold text-xs flex items-center justify-center shadow-sm">
                 D
@@ -648,26 +638,26 @@ export default function TelemetryDashboard() {
       </header>
 
       {/* =========================================
-          MAIN LAYOUT: LEFT SIDEBAR + CONTENT BENTO
+          MAIN LAYOUT: LEFT SIDEBAR + BENTO GRID
       ========================================== */}
       <div className="w-full flex flex-col lg:flex-row gap-6 items-start">
-        {/* Left Vertical Pill Sidebar */}
+        {/* Left Vertical Pill Sidebar - Fully Rounded Pill Shape with Brand Gradient */}
         <aside
           className={`hidden lg:flex w-16 rounded-[34px] border ${theme.sidebar} backdrop-blur-md flex-col items-center justify-between py-6 self-stretch min-h-[580px] shrink-0 transition-all`}
         >
-          {/* Active Dashboard Grid Icon */}
+          {/* Active Dashboard Grid Icon: Fully Rounded Circle Pill */}
           <div
-            className="w-11 h-11 rounded-2xl bg-gradient-to-br from-[#28293F] to-[#4c3275] border border-purple-500/40 text-white flex items-center justify-center shadow-lg shadow-[#9764E9]/25 cursor-pointer"
+            className="w-12 h-12 rounded-full bg-gradient-to-br from-[#28293F] to-[#9764E9] border border-purple-400/30 text-white flex items-center justify-center shadow-lg shadow-[#9764E9]/30 cursor-pointer transition-transform hover:scale-105"
             title="Dashboard Overview"
           >
-            <LayoutGrid className="w-5 h-5 text-purple-200" />
+            <LayoutGrid className="w-5 h-5 text-white" />
           </div>
 
           {/* Bottom Logout Icon */}
           <button
             onClick={signOut}
             title="Logout dari Akun"
-            className="p-2.5 rounded-2xl text-slate-400 hover:text-rose-400 hover:bg-rose-500/10 transition-colors cursor-pointer"
+            className="p-2.5 rounded-full text-slate-400 hover:text-rose-400 hover:bg-rose-500/10 transition-colors cursor-pointer"
           >
             <LogOut className="w-5 h-5" />
           </button>
@@ -675,311 +665,311 @@ export default function TelemetryDashboard() {
 
         {/* Main Dashboard Area */}
         <div className="flex-1 w-full space-y-6">
-          {/* Main Dashboard Header Row: Title & Recalibration Button */}
+          {/* Header Row: Dashboard Title/Subtitle and Recalibration Button Placed Together on the Left */}
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-            <div>
-              <h1 className="text-2xl sm:text-3xl font-bold tracking-tight">Dashboard</h1>
-              <p className={`text-xs sm:text-sm ${theme.muted} mt-0.5`}>
-                Real-time monitoring for your ergonomic devices
-              </p>
-            </div>
+            <div className="flex flex-col sm:flex-row sm:items-center gap-4 sm:gap-6">
+              <div>
+                <h1 className="text-2xl sm:text-3xl font-bold tracking-tight">Dashboard</h1>
+                <p className={`text-xs sm:text-sm ${theme.muted} mt-0.5`}>
+                  Real-time monitoring for your ergonomic devices
+                </p>
+              </div>
 
-            {/* Recalibration Button */}
-            <button
-              onClick={handleRecalibrate}
-              disabled={isRecalibrating}
-              className="rounded-full px-7 py-2.5 bg-gradient-to-r from-[#28293F] to-[#9764E9] text-white text-sm font-medium hover:brightness-110 active:scale-95 transition-all duration-200 shadow-lg shadow-[#9764E9]/30 border border-purple-400/25 flex items-center justify-center gap-2 cursor-pointer shrink-0 disabled:opacity-75"
-            >
-              <RefreshCw
-                className={`w-4 h-4 ${isRecalibrating ? 'animate-spin' : ''}`}
-              />
-              <span>{isRecalibrating ? 'Recalibrating...' : 'Recalibration'}</span>
-            </button>
+              {/* Recalibration Button: Placed on the Left Beside Title Block */}
+              <button
+                onClick={handleRecalibrate}
+                disabled={isRecalibrating}
+                className="rounded-full px-6 py-2.5 bg-gradient-to-r from-[#28293F] to-[#9764E9] text-white text-sm font-medium hover:brightness-110 active:scale-95 transition-all duration-200 shadow-lg shadow-[#9764E9]/30 border border-purple-400/25 flex items-center justify-center gap-2 cursor-pointer shrink-0 disabled:opacity-75 self-start sm:self-center"
+              >
+                <RefreshCw className={`w-4 h-4 ${isRecalibrating ? 'animate-spin' : ''}`} />
+                <span>{isRecalibrating ? 'Recalibrating...' : 'Recalibration'}</span>
+              </button>
+            </div>
           </div>
 
-          {/* Bento-Grid Layout (Exact 2-Column Structure Matching Reference) */}
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-stretch">
+          {/* Bento-Grid Layout (3 Columns Row 1, 2 Columns Row 2) */}
+          <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 items-stretch">
             {/* ====================================================
-                LEFT COLUMN (Span 7 or ~60%): Distance, Pitch, Graph
+                ROW 1 - CARD 1: Distance (HC-SR04)
             ==================================================== */}
-            <div className="lg:col-span-7 flex flex-col gap-6">
-              {/* Row 1: Dual Cards (Distance & Pitch) */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-6">
-                {/* CARD 1: Distance (HC-SR04) */}
-                <div
-                  className={`rounded-3xl p-6 border ${theme.card} backdrop-blur-md flex flex-col justify-between`}
-                >
-                  {/* Card Header */}
-                  <div className="flex items-center justify-between">
-                    <div className="flex items-center gap-2">
-                      <SensorGlyph className="w-4 h-4 text-[#9764E9]" />
-                      <span className="font-medium text-sm sm:text-base">Distance</span>
-                    </div>
-                    <span
-                      className={`text-[11px] font-mono border rounded-full px-2.5 py-0.5 ${theme.badge}`}
-                    >
-                      HC-SR04
-                    </span>
-                  </div>
-
-                  {/* Main Metric */}
-                  <div className="my-5">
-                    <div className="flex items-baseline">
-                      <span className="text-5xl font-light tracking-tight">
-                        {distance.toFixed(1)}
-                      </span>
-                      <span className={`text-xl font-light ml-1.5 ${theme.muted}`}>cm</span>
-                    </div>
-                    <p className={`text-xs ${theme.muted} mt-1`}>
-                      Distance from head to screen
-                    </p>
-                  </div>
-
-                  {/* Color-Coded Horizontal Range Bar */}
-                  <div className="w-full">
-                    {/* Ticks Above Bar */}
-                    <div className="relative text-[10px] text-slate-400 font-mono mb-1.5 h-3.5">
-                      <span className="absolute left-0">0 cm</span>
-                      <span className="absolute left-[31.25%] -translate-x-1/2">25 cm</span>
-                      <span className="absolute left-[56.25%] -translate-x-1/2">45 cm</span>
-                    </div>
-
-                    {/* Bar Track with 3 Segments */}
-                    <div className="relative w-full h-2.5 rounded-full overflow-visible flex items-center">
-                      <div className="w-full h-full rounded-full overflow-hidden flex">
-                        {/* Red Zone (0 - 25 cm) */}
-                        <div className="w-[31.25%] bg-[#ef4444] h-full" />
-                        {/* Orange Zone (25 - 45 cm) */}
-                        <div className="w-[25%] bg-[#f97316] h-full" />
-                        {/* Green Zone (45 - 80+ cm) */}
-                        <div className="flex-1 bg-[#10b981] h-full" />
-                      </div>
-
-                      {/* White Position Indicator Dot */}
-                      <div
-                        className="absolute top-1/2 -translate-y-1/2 w-3.5 h-3.5 rounded-full bg-white ring-4 ring-white/20 shadow-md transition-all duration-300 -translate-x-1/2 pointer-events-none"
-                        style={{ left: `${distPercent}%` }}
-                      />
-                    </div>
-
-                    {/* Min/Max Labels Below Bar */}
-                    <div className="flex justify-between items-center text-[10px] text-slate-400 font-mono mt-3">
-                      <span>Min: 10.0 cm</span>
-                      <span>Max: 57.9 cm</span>
-                    </div>
-                  </div>
+            <div
+              className={`rounded-3xl p-6 border ${theme.card} backdrop-blur-md flex flex-col justify-between h-full`}
+            >
+              {/* Card Header */}
+              <div className="flex items-center justify-between">
+                <div className="flex items-center gap-2">
+                  <SensorGlyph className="w-4 h-4 text-[#9764E9]" />
+                  <span className="font-medium text-sm sm:text-base">Distance</span>
                 </div>
-
-                {/* CARD 2: Pitch (MPU-6050) */}
-                <div
-                  className={`rounded-3xl p-6 border ${theme.card} backdrop-blur-md flex flex-col justify-between`}
+                <span
+                  className={`text-[11px] font-mono border rounded-full px-2.5 py-0.5 ${theme.badge}`}
                 >
-                  {/* Card Header */}
-                  <div className="flex items-center justify-between">
-                    <div className="flex items-center gap-2">
-                      <SensorGlyph className="w-4 h-4 text-[#9764E9]" />
-                      <span className="font-medium text-sm sm:text-base">Pitch</span>
-                    </div>
-                    <span
-                      className={`text-[11px] font-mono border rounded-full px-2.5 py-0.5 ${theme.badge}`}
-                    >
-                      MPU-6050
-                    </span>
-                  </div>
-
-                  {/* Main Metric */}
-                  <div className="my-3">
-                    <div className="flex items-baseline">
-                      <span className="text-5xl font-light tracking-tight">
-                        {pitch.toFixed(1)}
-                      </span>
-                      <span className={`text-base font-light ml-1.5 ${theme.muted}`}>
-                        ° (degree)
-                      </span>
-                    </div>
-                    <p className={`text-xs ${theme.muted} mt-1`}>
-                      Distance from head to screen
-                    </p>
-                  </div>
-
-                  {/* Semicircular Gauge Arc */}
-                  <PitchGauge pitch={pitch} isDark={isDark} />
-
-                  {/* Min/Max Labels Below Gauge */}
-                  <div className="flex justify-between items-center text-[10px] text-slate-400 font-mono mt-2">
-                    <span>Min: 10.0 cm</span>
-                    <span>Max: 57.9 cm</span>
-                  </div>
-                </div>
+                  HC-SR04
+                </span>
               </div>
 
-              {/* Row 2: Wide Card (Real-Time Graph Dual Sensor) */}
-              <div
-                className={`rounded-3xl p-6 border ${theme.card} backdrop-blur-md flex flex-col justify-between`}
-              >
-                {/* Header */}
-                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 mb-4">
-                  <div className="flex items-center gap-2">
-                    <SensorGlyph className="w-4 h-4 text-[#9764E9]" />
-                    <span className="font-medium text-sm sm:text-base">
-                      Real-Time Graph (Dual Sensor)
-                    </span>
-                  </div>
+              {/* Main Metric */}
+              <div className="my-5">
+                <div className="flex items-baseline">
+                  <span className="text-5xl font-light tracking-tight">
+                    {distance.toFixed(1)}
+                  </span>
+                  <span className={`text-xl font-light ml-1.5 ${theme.muted}`}>cm</span>
+                </div>
+                <p className={`text-xs ${theme.muted} mt-1`}>
+                  Distance from head to screen
+                </p>
+              </div>
 
-                  {/* Dual Legends */}
-                  <div className="flex items-center gap-3 text-xs font-mono">
-                    <div className="flex items-center gap-1.5">
-                      <span className="w-2.5 h-2.5 rounded-full bg-[#06b6d4]" />
-                      <span className={theme.muted}>Distance</span>
-                    </div>
-                    <div className="flex items-center gap-1.5">
-                      <span className="w-2.5 h-2.5 rounded-full bg-[#a855f7]" />
-                      <span className={theme.muted}>Pitch</span>
-                    </div>
-                  </div>
+              {/* Color-Coded Horizontal Range Bar */}
+              <div className="w-full">
+                {/* Ticks Above Bar */}
+                <div className="relative text-[10px] text-slate-400 font-mono mb-1.5 h-3.5">
+                  <span className="absolute left-0">0 cm</span>
+                  <span className="absolute left-[31.25%] -translate-x-1/2">25 cm</span>
+                  <span className="absolute left-[56.25%] -translate-x-1/2">45 cm</span>
                 </div>
 
-                {/* Graph Visualization */}
-                <DualSensorGraph
-                  isDark={isDark}
-                  hoveredPoint={hoveredGraphPoint}
-                  setHoveredPoint={setHoveredGraphPoint}
-                />
+                {/* Bar Track with 3 Segments */}
+                <div className="relative w-full h-2.5 rounded-full overflow-visible flex items-center">
+                  <div className="w-full h-full rounded-full overflow-hidden flex">
+                    {/* Red Zone (0 - 25 cm) */}
+                    <div className="w-[31.25%] bg-[#ef4444] h-full" />
+                    {/* Orange Zone (25 - 45 cm) */}
+                    <div className="w-[25%] bg-[#f97316] h-full" />
+                    {/* Green Zone (45 - 80+ cm) */}
+                    <div className="flex-1 bg-[#10b981] h-full" />
+                  </div>
 
-                {/* X-Axis Time Marks */}
-                <div className="flex justify-between items-center text-[11px] font-mono mt-3 pt-2 border-t border-slate-800/40">
-                  <span className="text-slate-500">-60 detik</span>
-                  <span className="text-slate-500">-45 detik</span>
-                  <span className="text-slate-500">-30 detik</span>
-                  <span className="text-slate-500">-15 detik</span>
-                  <span className="text-emerald-400 font-semibold">Sekarang (0s)</span>
+                  {/* White Position Indicator Dot */}
+                  <div
+                    className="absolute top-1/2 -translate-y-1/2 w-3.5 h-3.5 rounded-full bg-white ring-4 ring-white/20 shadow-md transition-all duration-300 -translate-x-1/2 pointer-events-none"
+                    style={{ left: `${distPercent}%` }}
+                  />
+                </div>
+
+                {/* Min/Max Labels Below Bar */}
+                <div className="flex justify-between items-center text-[10px] text-slate-400 font-mono mt-3">
+                  <span>Min: 10.0 cm</span>
+                  <span>Max: 57.9 cm</span>
                 </div>
               </div>
             </div>
 
             {/* ====================================================
-                RIGHT COLUMN (Span 5 or ~40%): AI Stream & Logs
+                ROW 1 - CARD 2: Pitch (MPU-6050)
             ==================================================== */}
-            <div className="lg:col-span-5 flex flex-col gap-6">
-              {/* CARD 3: AI MediaPipe Pose Stream (OV3660) */}
+            <div
+              className={`rounded-3xl p-6 border ${theme.card} backdrop-blur-md flex flex-col justify-between h-full`}
+            >
+              {/* Card Header */}
+              <div className="flex items-center justify-between">
+                <div className="flex items-center gap-2">
+                  <SensorGlyph className="w-4 h-4 text-[#9764E9]" />
+                  <span className="font-medium text-sm sm:text-base">Pitch</span>
+                </div>
+                <span
+                  className={`text-[11px] font-mono border rounded-full px-2.5 py-0.5 ${theme.badge}`}
+                >
+                  MPU-6050
+                </span>
+              </div>
+
+              {/* Main Metric */}
+              <div className="my-3">
+                <div className="flex items-baseline">
+                  <span className="text-5xl font-light tracking-tight">
+                    {pitch.toFixed(1)}
+                  </span>
+                  <span className={`text-base font-light ml-1.5 ${theme.muted}`}>
+                    ° (degree)
+                  </span>
+                </div>
+                <p className={`text-xs ${theme.muted} mt-1`}>
+                  Distance from head to screen
+                </p>
+              </div>
+
+              {/* Semicircular Gauge Arc */}
+              <PitchGauge pitch={pitch} isDark={isDark} />
+
+              {/* Min/Max Labels Below Gauge */}
+              <div className="flex justify-between items-center text-[10px] text-slate-400 font-mono mt-2">
+                <span>Min: 10.0 cm</span>
+                <span>Max: 57.9 cm</span>
+              </div>
+            </div>
+
+            {/* ====================================================
+                ROW 1 - CARD 3: AI MediaPipe Pose Stream (OV3660)
+                Cleanly Aligned with Distance and Pitch Cards
+            ==================================================== */}
+            <div
+              className={`rounded-3xl p-6 border ${theme.card} backdrop-blur-md flex flex-col justify-between h-full`}
+            >
+              {/* Header */}
+              <div className="flex items-center justify-between">
+                <div className="flex items-center gap-2">
+                  <SensorGlyph className="w-4 h-4 text-[#9764E9]" />
+                  <span className="font-medium text-sm sm:text-base">
+                    AI MediaPipe Pose Stream
+                  </span>
+                </div>
+                <span
+                  className={`text-[11px] font-mono border rounded-full px-2.5 py-0.5 ${theme.badge}`}
+                >
+                  OV3660
+                </span>
+              </div>
+
+              {/* Video Feed Container */}
               <div
-                className={`rounded-3xl p-6 border ${theme.card} backdrop-blur-md flex flex-col justify-between`}
+                className={`w-full aspect-[16/11] rounded-2xl border ${theme.innerFeed} relative overflow-hidden flex items-center justify-center my-4`}
               >
-                {/* Header */}
-                <div className="flex items-center justify-between">
-                  <div className="flex items-center gap-2">
-                    <SensorGlyph className="w-4 h-4 text-[#9764E9]" />
-                    <span className="font-medium text-sm sm:text-base">
-                      AI MediaPipe Pose Stream
-                    </span>
+                {/* Camera Video Stream Element */}
+                <video
+                  ref={videoRef}
+                  playsInline
+                  muted
+                  className={`w-full h-full object-cover ${cameraActive ? 'block' : 'hidden'}`}
+                />
+
+                {/* Dark Feed Placeholder */}
+                {!cameraActive && (
+                  <div className="absolute inset-0 flex flex-col items-center justify-center p-4 text-center">
+                    <div className="w-12 h-12 rounded-2xl bg-slate-900/80 border border-slate-800 flex items-center justify-center text-slate-500 mb-2">
+                      <Camera className="w-5 h-5 text-purple-400" />
+                    </div>
+                    <p className="text-xs text-slate-400 font-medium">
+                      Live Video Feed (OV3660 Standby)
+                    </p>
+                    <button
+                      onClick={toggleCamera}
+                      className="mt-3 px-3 py-1.5 rounded-full text-[11px] font-mono bg-purple-950/40 border border-purple-500/40 text-purple-300 hover:bg-purple-900/60 transition-colors cursor-pointer"
+                    >
+                      Buka Kamera Pose
+                    </button>
                   </div>
-                  <span
-                    className={`text-[11px] font-mono border rounded-full px-2.5 py-0.5 ${theme.badge}`}
+                )}
+
+                {/* Camera Stop Overlay Button */}
+                {cameraActive && (
+                  <button
+                    onClick={toggleCamera}
+                    className="absolute top-2 right-2 p-1.5 rounded-lg bg-black/60 text-white hover:bg-black/90 transition-colors cursor-pointer"
+                    title="Matikan Kamera"
                   >
-                    OV3660
+                    <CameraOff className="w-4 h-4 text-rose-400" />
+                  </button>
+                )}
+              </div>
+
+              {/* Latency Indicator */}
+              <div className="flex justify-end text-[11px] text-slate-400 font-mono">
+                <span>Latency: {latencyMs} ms</span>
+              </div>
+            </div>
+
+            {/* ====================================================
+                ROW 2 - CARD 1: Real-Time Graph (Dual Sensor)
+                Spans 2 Columns (under Distance & Pitch)
+            ==================================================== */}
+            <div
+              className={`lg:col-span-2 rounded-3xl p-6 border ${theme.card} backdrop-blur-md flex flex-col justify-between`}
+            >
+              {/* Header */}
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 mb-4">
+                <div className="flex items-center gap-2">
+                  <SensorGlyph className="w-4 h-4 text-[#9764E9]" />
+                  <span className="font-medium text-sm sm:text-base">
+                    Real-Time Graph (Dual Sensor)
                   </span>
                 </div>
 
-                {/* Video Feed Container */}
-                <div
-                  className={`w-full aspect-[16/11] rounded-2xl border ${theme.innerFeed} relative overflow-hidden flex items-center justify-center my-4`}
-                >
-                  {/* Camera Video Stream Element */}
-                  <video
-                    ref={videoRef}
-                    playsInline
-                    muted
-                    className={`w-full h-full object-cover ${cameraActive ? 'block' : 'hidden'}`}
-                  />
-
-                  {/* Dark Feed Placeholder & Scanline Effect */}
-                  {!cameraActive && (
-                    <div className="absolute inset-0 flex flex-col items-center justify-center p-4 text-center">
-                      <div className="w-12 h-12 rounded-2xl bg-slate-900/80 border border-slate-800 flex items-center justify-center text-slate-500 mb-2">
-                        <Camera className="w-5 h-5 text-purple-400" />
-                      </div>
-                      <p className="text-xs text-slate-400 font-medium">
-                        Live Video Feed (OV3660 Standby)
-                      </p>
-                      <button
-                        onClick={toggleCamera}
-                        className="mt-3 px-3 py-1.5 rounded-full text-[11px] font-mono bg-purple-950/40 border border-purple-500/40 text-purple-300 hover:bg-purple-900/60 transition-colors cursor-pointer"
-                      >
-                        Buka Kamera Pose
-                      </button>
-                    </div>
-                  )}
-
-                  {/* Camera Stop Overlay Button */}
-                  {cameraActive && (
-                    <button
-                      onClick={toggleCamera}
-                      className="absolute top-2 right-2 p-1.5 rounded-lg bg-black/60 text-white hover:bg-black/90 transition-colors cursor-pointer"
-                      title="Matikan Kamera"
-                    >
-                      <CameraOff className="w-4 h-4 text-rose-400" />
-                    </button>
-                  )}
-                </div>
-
-                {/* Latency Indicator */}
-                <div className="flex justify-end text-[11px] text-slate-400 font-mono">
-                  <span>Latency: {latencyMs} ms</span>
+                {/* Dual Legends */}
+                <div className="flex items-center gap-3 text-xs font-mono">
+                  <div className="flex items-center gap-1.5">
+                    <span className="w-2.5 h-2.5 rounded-full bg-[#06b6d4]" />
+                    <span className={theme.muted}>Distance</span>
+                  </div>
+                  <div className="flex items-center gap-1.5">
+                    <span className="w-2.5 h-2.5 rounded-full bg-[#a855f7]" />
+                    <span className={theme.muted}>Pitch</span>
+                  </div>
                 </div>
               </div>
 
-              {/* CARD 5: Logs (HC-SR04) */}
-              <div
-                className={`rounded-3xl p-6 border ${theme.card} backdrop-blur-md flex flex-col justify-between flex-1`}
-              >
-                {/* Header */}
-                <div className="flex items-center justify-between mb-3">
-                  <div className="flex items-center gap-2">
-                    <SensorGlyph className="w-4 h-4 text-[#9764E9]" />
-                    <span className="font-medium text-sm sm:text-base">Logs</span>
-                  </div>
-                  <span
-                    className={`text-[11px] font-mono border rounded-full px-2.5 py-0.5 ${theme.badge}`}
-                  >
-                    HC-SR04
-                  </span>
-                </div>
+              {/* Graph Visualization */}
+              <DualSensorGraph
+                isDark={isDark}
+                hoveredPoint={hoveredGraphPoint}
+                setHoveredPoint={setHoveredGraphPoint}
+              />
 
-                {/* Audit Logs Content Container */}
-                <div
-                  className={`w-full rounded-2xl border ${theme.innerFeed} p-3.5 max-h-[220px] overflow-y-auto space-y-2 font-mono text-xs`}
+              {/* X-Axis Time Marks */}
+              <div className="flex justify-between items-center text-[11px] font-mono mt-3 pt-2 border-t border-slate-800/40">
+                <span className="text-slate-500">-60 detik</span>
+                <span className="text-slate-500">-45 detik</span>
+                <span className="text-slate-500">-30 detik</span>
+                <span className="text-slate-500">-15 detik</span>
+                <span className="text-emerald-400 font-semibold">Sekarang (0s)</span>
+              </div>
+            </div>
+
+            {/* ====================================================
+                ROW 2 - CARD 2: Logs (HC-SR04)
+                Spans 1 Column (under AI MediaPipe Pose Stream)
+            ==================================================== */}
+            <div
+              className={`lg:col-span-1 rounded-3xl p-6 border ${theme.card} backdrop-blur-md flex flex-col justify-between`}
+            >
+              {/* Header */}
+              <div className="flex items-center justify-between mb-3">
+                <div className="flex items-center gap-2">
+                  <SensorGlyph className="w-4 h-4 text-[#9764E9]" />
+                  <span className="font-medium text-sm sm:text-base">Logs</span>
+                </div>
+                <span
+                  className={`text-[11px] font-mono border rounded-full px-2.5 py-0.5 ${theme.badge}`}
                 >
-                  {logs.map((log) => {
-                    let badgeColor = 'bg-slate-800 text-slate-300';
-                    if (log.badge === 'BAHAYA')
-                      badgeColor = 'bg-rose-950/80 text-rose-400 border border-rose-800/40';
-                    else if (log.badge === 'WASPADA')
-                      badgeColor = 'bg-amber-950/80 text-amber-400 border border-amber-800/40';
-                    else if (log.badge === 'AMAN')
-                      badgeColor = 'bg-emerald-950/80 text-emerald-400 border border-emerald-800/40';
-                    else if (log.badge === 'CALIBRATE')
-                      badgeColor = 'bg-purple-950/80 text-purple-300 border border-purple-800/40';
-                    else if (log.badge === 'SYSTEM')
-                      badgeColor = 'bg-cyan-950/80 text-cyan-400 border border-cyan-800/40';
+                  HC-SR04
+                </span>
+              </div>
 
-                    return (
-                      <div
-                        key={log.id}
-                        className="flex items-start gap-2.5 pb-2 border-b border-slate-800/30 last:border-0"
+              {/* Audit Logs Content Container */}
+              <div
+                className={`w-full rounded-2xl border ${theme.innerFeed} p-3.5 max-h-[220px] overflow-y-auto space-y-2 font-mono text-xs`}
+              >
+                {logs.map((log) => {
+                  let badgeColor = 'bg-slate-800 text-slate-300';
+                  if (log.badge === 'BAHAYA')
+                    badgeColor = 'bg-rose-950/80 text-rose-400 border border-rose-800/40';
+                  else if (log.badge === 'WASPADA')
+                    badgeColor = 'bg-amber-950/80 text-amber-400 border border-amber-800/40';
+                  else if (log.badge === 'AMAN')
+                    badgeColor = 'bg-emerald-950/80 text-emerald-400 border border-emerald-800/40';
+                  else if (log.badge === 'CALIBRATE')
+                    badgeColor = 'bg-purple-950/80 text-purple-300 border border-purple-800/40';
+                  else if (log.badge === 'SYSTEM')
+                    badgeColor = 'bg-cyan-950/80 text-cyan-400 border border-cyan-800/40';
+
+                  return (
+                    <div
+                      key={log.id}
+                      className="flex items-start gap-2.5 pb-2 border-b border-slate-800/30 last:border-0"
+                    >
+                      <span className="text-slate-500 shrink-0 text-[11px]">{log.time}</span>
+                      <span
+                        className={`text-[9px] font-bold px-1.5 py-0.5 rounded shrink-0 ${badgeColor}`}
                       >
-                        <span className="text-slate-500 shrink-0 text-[11px]">{log.time}</span>
-                        <span
-                          className={`text-[9px] font-bold px-1.5 py-0.5 rounded shrink-0 ${badgeColor}`}
-                        >
-                          {log.badge}
-                        </span>
-                        <span className={`text-[11px] leading-tight ${theme.muted}`}>
-                          {log.desc}
-                        </span>
-                      </div>
-                    );
-                  })}
-                </div>
+                        {log.badge}
+                      </span>
+                      <span className={`text-[11px] leading-tight ${theme.muted}`}>
+                        {log.desc}
+                      </span>
+                    </div>
+                  );
+                })}
               </div>
             </div>
           </div>
