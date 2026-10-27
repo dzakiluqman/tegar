@@ -13,8 +13,8 @@ export function AuthProvider({ children }) {
   const determineInitialView = () => {
     const path = window.location.pathname.toLowerCase();
     if (path === '/register') return 'register';
-    if (path === '/dashboard') return 'dashboard';
-    return 'login';
+    if (path === '/login') return 'login';
+    return 'dashboard';
   };
 
   const [currentView, setCurrentView] = useState(determineInitialView);

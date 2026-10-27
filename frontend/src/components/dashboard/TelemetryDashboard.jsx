@@ -1,822 +1,990 @@
-import React, { useState, useEffect, useRef, useMemo, useCallback } from 'react';
+import React, { useState, useEffect, useRef, useCallback } from 'react';
 import {
-  Chart as ChartJS,
-  CategoryScale,
-  LinearScale,
-  PointElement,
-  LineElement,
-  Title,
-  Tooltip,
-  Legend,
-  Filler,
-} from 'chart.js';
-import { Line } from 'react-chartjs-2';
-import {
-  Activity,
-  Wifi,
-  WifiOff,
-  AlertTriangle,
-  CheckCircle2,
-  AlertOctagon,
-  Volume2,
-  VolumeX,
-  Play,
-  Pause,
-  Trash2,
-  RefreshCw,
-  Cpu,
-  Layers,
-  Clock,
-  Compass,
-  Maximize2,
-  ShieldCheck,
-  TrendingDown,
-  TrendingUp,
+  Bell,
+  Sun,
+  Moon,
+  ChevronDown,
+  LayoutGrid,
   LogOut,
+  RefreshCw,
+  Camera,
+  CameraOff,
   User,
-  ExternalLink,
+  Shield,
+  Activity,
+  CheckCircle2,
+  AlertTriangle,
+  X,
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 
-ChartJS.register(
-  CategoryScale,
-  LinearScale,
-  PointElement,
-  LineElement,
-  Title,
-  Tooltip,
-  Legend,
-  Filler
-);
+// Circular Dual-Arrow Sensor Glyph matching reference design
+function SensorGlyph({ className = 'w-4 h-4 text-[#9764E9]' }) {
+  return (
+    <svg
+      className={className}
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2.3"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    >
+      <path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8" />
+      <path d="M3 3v5h5" />
+      <path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16" />
+      <path d="M21 21v-5h-5" />
+    </svg>
+  );
+}
 
-const MAX_CHART_POINTS = 35;
-const MAX_LOG_ENTRIES = 50;
+// Semicircular Gauge for Pitch (MPU-6050)
+function PitchGauge({ pitch = 6.3, isDark = true }) {
+  // Center (100, 85), Radius 65
+  // Green zone: 180° to 125°
+  // Orange zone: 125° to 55°
+  // Red zone: 55° to 0°
+  // Pitch angle maps 0° -> 180° (needle left), 45° -> 0° (needle right)
+  const clampedPitch = Math.max(0, Math.min(45, pitch));
+  const needleAngle = 180 - (clampedPitch / 45) * 180;
+  const needleRad = (needleAngle * Math.PI) / 180;
+  const needleLength = 52;
+  const needleX = 100 + needleLength * Math.cos(needleRad);
+  const needleY = 85 - needleLength * Math.sin(needleRad);
 
-// Web Audio API synthesized alert sound
-const playAlertBeep = (freq = 880, duration = 0.12) => {
-  try {
-    const AudioCtx = window.AudioContext || window.webkitAudioContext;
-    if (!AudioCtx) return;
-    const ctx = new AudioCtx();
-    const osc = ctx.createOscillator();
-    const gain = ctx.createGain();
-    osc.type = 'sine';
-    osc.frequency.setValueAtTime(freq, ctx.currentTime);
-    gain.gain.setValueAtTime(0.08, ctx.currentTime);
-    gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + duration);
-    osc.connect(gain);
-    gain.connect(ctx.destination);
-    osc.start();
-    osc.stop(ctx.currentTime + duration);
-  } catch {
-    // Audio context may be restricted by browser policy before first interaction
-  }
-};
+  return (
+    <div className="relative w-full flex flex-col items-center justify-center my-1 select-none">
+      <svg viewBox="0 0 200 98" className="w-48 sm:w-56 overflow-visible">
+        {/* Safe Zone (Green Arc) */}
+        <path
+          d="M 35 85 A 65 65 0 0 1 62.72 31.76"
+          fill="none"
+          stroke="#10b981"
+          strokeWidth="9"
+          strokeLinecap="round"
+        />
+        {/* Warning Zone (Orange/Yellow Arc) */}
+        <path
+          d="M 62.72 31.76 A 65 65 0 0 1 137.28 31.76"
+          fill="none"
+          stroke="#f97316"
+          strokeWidth="9"
+        />
+        {/* Danger Zone (Red Arc) */}
+        <path
+          d="M 137.28 31.76 A 65 65 0 0 1 165 85"
+          fill="none"
+          stroke="#ef4444"
+          strokeWidth="9"
+          strokeLinecap="round"
+        />
+
+        {/* Needle Line */}
+        <line
+          x1="100"
+          y1="85"
+          x2={needleX}
+          y2={needleY}
+          stroke={isDark ? '#ffffff' : '#1e293b'}
+          strokeWidth="2.5"
+          strokeLinecap="round"
+          className="transition-all duration-300 ease-out"
+        />
+
+        {/* Center Pivot Point */}
+        <circle
+          cx="100"
+          cy="85"
+          r="4.5"
+          fill={isDark ? '#ffffff' : '#1e293b'}
+          className="shadow-sm"
+        />
+        <circle
+          cx="100"
+          cy="85"
+          r="2"
+          fill="#9764E9"
+        />
+      </svg>
+    </div>
+  );
+}
+
+// Real-Time Dual Sensor Spline Graph (HC-SR04 & MPU-6050)
+function DualSensorGraph({ isDark = true, hoveredPoint, setHoveredPoint }) {
+  // SVG Coordinates setup: 5 points corresponding to:
+  // -60 detik (x: 40), -45 detik (x: 160), -30 detik (x: 290), -15 detik (x: 420), Sekarang 0s (x: 550)
+  // Distance curve values (Y scale ~ 40px to 140px, where lower Y is higher distance)
+  // Pitch curve values (Y scale ~ 60px to 210px, peak at -30s: 24.5° -> Y: 75)
+  const width = 590;
+  const height = 180;
+
+  // Key curve coordinates
+  const distancePoints = [
+    { x: 30, y: 110, dist: 49.0, pitch: 6.0, time: '14:19:42', label: '-60 detik' },
+    { x: 160, y: 104, dist: 50.8, pitch: 7.8, time: '14:19:57', label: '-45 detik' },
+    { x: 290, y: 96, dist: 52.8, pitch: 24.5, time: '14:20:12', label: '-30 detik', isPeak: true },
+    { x: 420, y: 102, dist: 51.2, pitch: 8.5, time: '14:20:27', label: '-15 detik' },
+    { x: 555, y: 108, dist: 49.5, pitch: 6.3, time: '14:20:42', label: 'Sekarang (0s)' },
+  ];
+
+  // Pitch curve coordinates
+  const pitchPoints = [
+    { x: 30, y: 155 },
+    { x: 160, y: 148 },
+    { x: 290, y: 75 }, // Prominent peak at -30s
+    { x: 420, y: 142 },
+    { x: 555, y: 140 },
+  ];
+
+  // Smooth bezier paths
+  const distancePath = 'M 30 110 C 100 110, 100 104, 160 104 C 220 104, 230 96, 290 96 C 350 96, 360 102, 420 102 C 480 102, 490 108, 555 108';
+  const distanceArea = `${distancePath} L 555 180 L 30 180 Z`;
+
+  const pitchPath = 'M 30 155 C 90 155, 110 148, 160 148 C 220 148, 240 75, 290 75 C 340 75, 360 142, 420 142 C 480 142, 500 140, 555 140';
+  const pitchArea = `${pitchPath} L 555 180 L 30 180 Z`;
+
+  const activePoint = distancePoints[hoveredPoint ?? 2];
+  const activePitchY = pitchPoints[hoveredPoint ?? 2].y;
+
+  return (
+    <div className="relative w-full overflow-hidden select-none">
+      <svg
+        viewBox={`0 0 ${width} ${height}`}
+        className="w-full h-44 sm:h-52 overflow-visible"
+      >
+        <defs>
+          {/* Cyan Glow Area Gradient */}
+          <linearGradient id="cyanGradient" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stopColor="#06b6d4" stopOpacity="0.25" />
+            <stop offset="100%" stopColor="#06b6d4" stopOpacity="0.0" />
+          </linearGradient>
+
+          {/* Purple Glow Area Gradient */}
+          <linearGradient id="purpleGradient" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stopColor="#9764E9" stopOpacity="0.32" />
+            <stop offset="100%" stopColor="#9764E9" stopOpacity="0.0" />
+          </linearGradient>
+
+          {/* Glowing Filter */}
+          <filter id="glowPurple" x="-20%" y="-20%" width="140%" height="140%">
+            <feGaussianBlur stdDeviation="3" result="blur" />
+            <feComposite in="SourceGraphic" in2="blur" operator="over" />
+          </filter>
+        </defs>
+
+        {/* Subtle Horizontal Reference Grid Lines */}
+        <line x1="30" y1="50" x2="555" y2="50" stroke={isDark ? '#232438' : '#e2e8f0'} strokeWidth="1" strokeDasharray="4 4" opacity="0.4" />
+        <line x1="30" y1="100" x2="555" y2="100" stroke={isDark ? '#232438' : '#e2e8f0'} strokeWidth="1" strokeDasharray="4 4" opacity="0.4" />
+        <line x1="30" y1="150" x2="555" y2="150" stroke={isDark ? '#232438' : '#e2e8f0'} strokeWidth="1" strokeDasharray="4 4" opacity="0.4" />
+
+        {/* Cyan Distance Area Fill */}
+        <path d={distanceArea} fill="url(#cyanGradient)" />
+
+        {/* Purple Pitch Area Fill */}
+        <path d={pitchArea} fill="url(#purpleGradient)" />
+
+        {/* Vertical Reference Guide line at active point */}
+        <line
+          x1={activePoint.x}
+          y1="20"
+          x2={activePoint.x}
+          y2="175"
+          stroke="#9764E9"
+          strokeWidth="1.5"
+          strokeDasharray="3 3"
+          opacity="0.8"
+        />
+
+        {/* Distance Line (Cyan) */}
+        <path
+          d={distancePath}
+          fill="none"
+          stroke="#22d3ee"
+          strokeWidth="2.5"
+          strokeLinecap="round"
+        />
+
+        {/* Pitch Line (Purple) */}
+        <path
+          d={pitchPath}
+          fill="none"
+          stroke="#a855f7"
+          strokeWidth="2.5"
+          strokeLinecap="round"
+        />
+
+        {/* Endpoint Node on Cyan Line (Sekarang) */}
+        <circle cx="555" cy="108" r="4.5" fill="#22d3ee" className="shadow-lg" />
+        <circle cx="555" cy="108" r="8" fill="#22d3ee" fillOpacity="0.25" />
+
+        {/* Endpoint Node on Pitch Line (Sekarang) */}
+        <circle cx="555" cy="140" r="4.5" fill="#a855f7" className="shadow-lg" />
+        <circle cx="555" cy="140" r="8" fill="#a855f7" fillOpacity="0.25" />
+
+        {/* Interactive Peak Marker Node at -30 detik */}
+        <circle
+          cx={activePoint.x}
+          cy={activePitchY}
+          r="5"
+          fill="#ffffff"
+          stroke="#9764E9"
+          strokeWidth="3"
+          className="shadow-xl cursor-pointer"
+        />
+        <circle
+          cx={activePoint.x}
+          cy={activePitchY}
+          r="9"
+          fill="#9764E9"
+          fillOpacity="0.3"
+        />
+
+        {/* Clickable Hover Zones for Interactive Nodes */}
+        {distancePoints.map((pt, idx) => (
+          <rect
+            key={pt.label}
+            x={pt.x - 20}
+            y="0"
+            width="40"
+            height={height}
+            fill="transparent"
+            className="cursor-pointer"
+            onMouseEnter={() => setHoveredPoint(idx)}
+          />
+        ))}
+      </svg>
+
+      {/* Floating Exact Tooltip matching reference screenshot */}
+      <div
+        className="absolute top-1 pointer-events-none transition-all duration-200 transform -translate-x-1/2 z-10"
+        style={{ left: `${(activePoint.x / width) * 100}%` }}
+      >
+        <div
+          className={`px-3.5 py-2.5 rounded-xl border border-[#9764E9] shadow-2xl backdrop-blur-md text-xs font-mono whitespace-nowrap ${
+            isDark ? 'bg-[#161726]/95 text-slate-200' : 'bg-slate-900/95 text-slate-100'
+          }`}
+        >
+          <div className="text-[11px] text-slate-400 mb-1">
+            Time: {activePoint.time}
+          </div>
+          <div className="flex items-center gap-2">
+            <span className="text-slate-300">Jarak:</span>
+            <span className="font-semibold text-[#22d3ee]">{activePoint.dist.toFixed(1)} cm</span>
+          </div>
+          <div className="flex items-center gap-2">
+            <span className="text-slate-300">Pitch:</span>
+            <span className="font-semibold text-[#c084fc]">
+              {activePoint.pitch.toFixed(1)}° {activePoint.pitch > 15 ? '(Membungkuk)' : '(Normal)'}
+            </span>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
 
 export default function TelemetryDashboard() {
-  const { user, profile, signOut, navigateTo } = useAuth();
-  const [logoError, setLogoError] = useState(false);
+  const { user, profile, signOut } = useAuth();
 
-  const [telemetry, setTelemetry] = useState({
-    distance: 48.0,
-    pitch: 5.2,
-    status: 'STANDBY',
-    timestamp: Date.now(),
+  // Dark Mode / Light Mode switcher state
+  const [isDark, setIsDark] = useState(() => {
+    const saved = localStorage.getItem('tegar_theme');
+    return saved !== 'light';
   });
 
-  const [isConnected, setIsConnected] = useState(false);
-  const [latencyMs, setLatencyMs] = useState(null);
-  const [packetCount, setPacketCount] = useState(0);
-  const [sampleRateHz, setSampleRateHz] = useState(0);
-  const [isPaused, setIsPaused] = useState(false);
-  const [soundEnabled, setSoundEnabled] = useState(false);
-  const [wsUrl, setWsUrl] = useState(`ws://${window.location.hostname || 'localhost'}:8000/ws/telemetry`);
-  const [selectedFilter, setSelectedFilter] = useState('ALL');
+  // Navigation tab state
+  const navTabs = ['Overview', 'Insights', 'History', 'Devices', 'Preferences'];
+  const [activeTab, setActiveTab] = useState('Overview');
 
-  // Time-series history for chart
-  const [history, setHistory] = useState({
-    labels: [],
-    distance: [],
-    pitch: [],
-  });
+  // Interactive UI states
+  const [isProfileOpen, setIsProfileOpen] = useState(false);
+  const [isNotificationsOpen, setIsNotificationsOpen] = useState(false);
+  const [hoveredGraphPoint, setHoveredGraphPoint] = useState(2); // default -30 detik
+  const [isRecalibrating, setIsRecalibrating] = useState(false);
+  const [recalibrateSuccess, setRecalibrateSuccess] = useState(false);
+  const [cameraActive, setCameraActive] = useState(false);
 
-  // Event audit trail log
-  const [eventLog, setEventLog] = useState([
+  // Real-Time Sensor Telemetry (initial values match reference mock)
+  const [distance, setDistance] = useState(49.5);
+  const [pitch, setPitch] = useState(6.3);
+  const [latencyMs, setLatencyMs] = useState(22);
+
+  // Audit Logs (HC-SR04) matching reference container
+  const [logs, setLogs] = useState([
     {
-      id: 'init-1',
-      time: new Date().toLocaleTimeString('id-ID', { hour12: false }),
-      status: 'SYSTEM',
-      message: 'Dashboard initialized. Connecting to WebSocket telemetry stream...',
+      id: 1,
+      time: '14:20:12',
+      badge: 'WASPADA',
+      desc: 'Pitch angle 24.5° exceeds threshold (Membungkuk)',
+    },
+    {
+      id: 2,
+      time: '14:19:48',
+      badge: 'AMAN',
+      desc: 'Head-to-screen distance stable at 49.5 cm',
+    },
+    {
+      id: 3,
+      time: '14:18:22',
+      badge: 'CALIBRATE',
+      desc: 'Sensor baseline recalibrated successfully',
+    },
+    {
+      id: 4,
+      time: '14:15:05',
+      badge: 'SYSTEM',
+      desc: 'AI MediaPipe pose stream synced (OV3660: 22ms latency)',
+    },
+    {
+      id: 5,
+      time: '14:12:30',
+      badge: 'SYSTEM',
+      desc: 'Dual sensor telemetry stream connected via WebSocket',
     },
   ]);
 
-  // Session Statistics
-  const [stats, setStats] = useState({
-    minDist: null,
-    maxDist: null,
-    minPitch: null,
-    maxPitch: null,
-    amanCount: 0,
-    waspadaCount: 0,
-    bahayaCount: 0,
-    totalFrames: 0,
-  });
-
+  const videoRef = useRef(null);
   const wsRef = useRef(null);
-  const reconnectTimeoutRef = useRef(null);
-  const packetCountWindowRef = useRef(0);
-  const prevStatusRef = useRef('STANDBY');
 
-  // Rate calculation effect (Hz)
+  // Sync theme changes with DOM and localStorage
+  const toggleTheme = () => {
+    setIsDark((prev) => {
+      const next = !prev;
+      localStorage.setItem('tegar_theme', next ? 'dark' : 'light');
+      if (next) {
+        document.documentElement.classList.add('dark');
+        document.body.classList.remove('light-theme');
+      } else {
+        document.documentElement.classList.remove('dark');
+        document.body.classList.add('light-theme');
+      }
+      return next;
+    });
+  };
+
   useEffect(() => {
-    const timer = setInterval(() => {
-      setSampleRateHz(packetCountWindowRef.current);
-      packetCountWindowRef.current = 0;
-    }, 1000);
-    return () => clearInterval(timer);
-  }, []);
-
-  // WebSocket Connection Lifecycle with graceful retry
-  const connectWebSocket = useCallback(() => {
-    if (wsRef.current && (wsRef.current.readyState === WebSocket.OPEN || wsRef.current.readyState === WebSocket.CONNECTING)) {
-      return;
+    if (isDark) {
+      document.documentElement.classList.add('dark');
+      document.body.classList.remove('light-theme');
+    } else {
+      document.documentElement.classList.remove('dark');
+      document.body.classList.add('light-theme');
     }
+  }, [isDark]);
 
+  // Connect to optional real WebSocket telemetry backend
+  useEffect(() => {
+    const wsUrl = `ws://${window.location.hostname || 'localhost'}:8000/ws/telemetry`;
     try {
       const ws = new WebSocket(wsUrl);
       wsRef.current = ws;
 
-      ws.onopen = () => {
-        setIsConnected(true);
-        setEventLog((prev) => [
-          {
-            id: `conn-${Date.now()}`,
-            time: new Date().toLocaleTimeString('id-ID', { hour12: false }),
-            status: 'SYSTEM',
-            message: `WebSocket connected to ${wsUrl}`,
-          },
-          ...prev.slice(0, MAX_LOG_ENTRIES - 1),
-        ]);
-      };
-
       ws.onmessage = (event) => {
         try {
           const data = JSON.parse(event.data);
-          const now = Date.now();
-
-          // Calculate end-to-end telemetry latency if timestamp present
+          if (data.distance !== undefined) setDistance(Number(data.distance));
+          if (data.pitch !== undefined) setPitch(Number(data.pitch));
           if (data.timestamp) {
-            const lat = Math.max(0, Math.round(now - data.timestamp));
+            const lat = Math.max(8, Math.round(Date.now() - data.timestamp));
             setLatencyMs(lat);
           }
-
-          packetCountWindowRef.current += 1;
-          setPacketCount((p) => p + 1);
-
-          if (isPaused) return;
-
-          setTelemetry((prev) => {
-            const nextData = {
-              distance: Number(data.distance ?? prev.distance),
-              pitch: Number(data.pitch ?? prev.pitch),
-              status: String(data.status ?? prev.status).toUpperCase(),
-              timestamp: data.timestamp || now,
-            };
-
-            // Trigger acoustic feedback on status transition or critical alert
-            if (soundEnabled && nextData.status === 'BAHAYA' && prevStatusRef.current !== 'BAHAYA') {
-              playAlertBeep(750, 0.2);
-            }
-
-            // Log status transitions
-            if (nextData.status !== prevStatusRef.current && nextData.status !== 'STANDBY') {
-              setEventLog((logs) => [
-                {
-                  id: `trans-${Date.now()}-${Math.random()}`,
-                  time: new Date().toLocaleTimeString('id-ID', { hour12: false }),
-                  status: nextData.status,
-                  message: `Status transition: ${prevStatusRef.current} -> ${nextData.status} (Dist: ${nextData.distance}cm, Pitch: ${nextData.pitch}°)`,
-                },
-                ...logs.slice(0, MAX_LOG_ENTRIES - 1),
-              ]);
-            }
-            prevStatusRef.current = nextData.status;
-
-            return nextData;
-          });
-
-          // Update chart time-series buffers
-          setHistory((prev) => {
-            const timeLabel = new Date().toLocaleTimeString('id-ID', {
-              hour12: false,
-              minute: '2-digit',
-              second: '2-digit',
-            });
-            const newLabels = [...prev.labels, timeLabel].slice(-MAX_CHART_POINTS);
-            const newDist = [...prev.distance, Number(data.distance ?? 0)].slice(-MAX_CHART_POINTS);
-            const newPitch = [...prev.pitch, Number(data.pitch ?? 0)].slice(-MAX_CHART_POINTS);
-            return {
-              labels: newLabels,
-              distance: newDist,
-              pitch: newPitch,
-            };
-          });
-
-          // Accumulate Statistics
-          setStats((prev) => {
-            const d = Number(data.distance);
-            const p = Number(data.pitch);
-            const st = String(data.status).toUpperCase();
-            return {
-              minDist: prev.minDist === null ? d : Math.min(prev.minDist, d),
-              maxDist: prev.maxDist === null ? d : Math.max(prev.maxDist, d),
-              minPitch: prev.minPitch === null ? p : Math.min(prev.minPitch, p),
-              maxPitch: prev.maxPitch === null ? p : Math.max(prev.maxPitch, p),
-              amanCount: prev.amanCount + (st === 'AMAN' ? 1 : 0),
-              waspadaCount: prev.waspadaCount + (st === 'WASPADA' ? 1 : 0),
-              bahayaCount: prev.bahayaCount + (st === 'BAHAYA' ? 1 : 0),
-              totalFrames: prev.totalFrames + 1,
-            };
-          });
-        } catch (e) {
-          console.error('Telemetry JSON parse error', e);
+          if (data.status && data.status === 'BAHAYA') {
+            setLogs((prev) => [
+              {
+                id: Date.now(),
+                time: new Date().toLocaleTimeString('id-ID', { hour12: false }),
+                badge: 'BAHAYA',
+                desc: `Slouch detected! Distance: ${data.distance}cm, Pitch: ${data.pitch}°`,
+              },
+              ...prev.slice(0, 30),
+            ]);
+          }
+        } catch {
+          // ignore parse errors
         }
       };
 
-      ws.onerror = () => {
-        setIsConnected(false);
-      };
-
-      ws.onclose = () => {
-        setIsConnected(false);
-        setLatencyMs(null);
-        reconnectTimeoutRef.current = setTimeout(() => {
-          connectWebSocket();
-        }, 3000);
-      };
-    } catch (err) {
-      console.warn('WebSocket init exception:', err);
-      reconnectTimeoutRef.current = setTimeout(() => {
-        connectWebSocket();
-      }, 3000);
+      ws.onerror = () => {};
+    } catch {
+      // Standalone mode without backend
     }
-  }, [wsUrl, isPaused, soundEnabled]);
 
-  useEffect(() => {
-    connectWebSocket();
     return () => {
       if (wsRef.current) wsRef.current.close();
-      if (reconnectTimeoutRef.current) clearTimeout(reconnectTimeoutRef.current);
-    };
-  }, [connectWebSocket]);
-
-  // Derived ergonomic compliance percentage
-  const complianceRate = useMemo(() => {
-    if (stats.totalFrames === 0) return 100;
-    return Math.round((stats.amanCount / stats.totalFrames) * 100);
-  }, [stats]);
-
-  // Status-driven theming
-  const statusTheme = useMemo(() => {
-    switch (telemetry.status) {
-      case 'BAHAYA':
-        return {
-          label: 'BAHAYA (SLOUCH DETECTED)',
-          sub: 'Jarak terlalu dekat / Sudut bungkuk ekstrim!',
-          bg: 'bg-rose-950/40 border-rose-600/70 text-rose-300',
-          badge: 'bg-rose-600 text-white animate-pulse',
-          glow: 'shadow-[0_0_40px_rgba(225,29,72,0.35)]',
-          dot: 'bg-rose-500',
-          icon: AlertOctagon,
-        };
-      case 'WASPADA':
-        return {
-          label: 'WASPADA (POSTUR MERAGUKAN)',
-          sub: 'Postur mulai condong ke depan, segera perbaiki!',
-          bg: 'bg-amber-950/40 border-amber-600/70 text-amber-300',
-          badge: 'bg-amber-600 text-white',
-          glow: 'shadow-[0_0_35px_rgba(217,119,6,0.25)]',
-          dot: 'bg-amber-500',
-          icon: AlertTriangle,
-        };
-      case 'AMAN':
-        return {
-          label: 'AMAN (POSTUR ERGONOMIS)',
-          sub: 'Jarak duduk dan sudut punggung dalam batas optimal.',
-          bg: 'bg-emerald-950/40 border-emerald-600/70 text-emerald-300',
-          badge: 'bg-emerald-600 text-white',
-          glow: 'shadow-[0_0_35px_rgba(5,150,105,0.25)]',
-          dot: 'bg-emerald-500',
-          icon: CheckCircle2,
-        };
-      default:
-        return {
-          label: 'STANDBY / IDLE',
-          sub: 'Menunggu aliran frame data sensor dari ESP8266...',
-          bg: 'bg-zinc-900/60 border-zinc-700/60 text-zinc-300',
-          badge: 'bg-zinc-700 text-zinc-200',
-          glow: 'shadow-none',
-          dot: 'bg-zinc-500',
-          icon: Activity,
-        };
-    }
-  }, [telemetry.status]);
-
-  // Chart configuration
-  const chartData = useMemo(() => {
-    return {
-      labels: history.labels,
-      datasets: [
-        {
-          label: 'Jarak (HC-SR04 cm)',
-          data: history.distance,
-          borderColor: '#10b981',
-          backgroundColor: 'rgba(16, 185, 129, 0.08)',
-          fill: true,
-          tension: 0.35,
-          pointRadius: 0,
-          pointHoverRadius: 4,
-          borderWidth: 2,
-          yAxisID: 'yDistance',
-        },
-        {
-          label: 'Pitch Angle (MPU6050 °)',
-          data: history.pitch,
-          borderColor: '#f59e0b',
-          backgroundColor: 'rgba(245, 158, 11, 0.08)',
-          fill: true,
-          tension: 0.35,
-          pointRadius: 0,
-          pointHoverRadius: 4,
-          borderWidth: 2,
-          yAxisID: 'yPitch',
-        },
-      ],
-    };
-  }, [history]);
-
-  const chartOptions = useMemo(() => {
-    return {
-      responsive: true,
-      maintainAspectRatio: false,
-      animation: false,
-      interaction: {
-        mode: 'index',
-        intersect: false,
-      },
-      plugins: {
-        legend: {
-          position: 'top',
-          align: 'end',
-          labels: {
-            boxWidth: 12,
-            boxHeight: 12,
-            color: '#a1a1aa',
-            font: { family: 'Poppins', size: 12, weight: '500' },
-          },
-        },
-        tooltip: {
-          backgroundColor: '#18181b',
-          borderColor: '#27272a',
-          borderWidth: 1,
-          titleFont: { family: 'Poppins', size: 12, weight: '600' },
-          bodyFont: { family: 'JetBrains Mono', size: 12 },
-          padding: 10,
-          displayColors: true,
-        },
-      },
-      scales: {
-        x: {
-          grid: { color: 'rgba(39, 39, 42, 0.6)' },
-          ticks: {
-            color: '#71717a',
-            font: { family: 'JetBrains Mono', size: 10 },
-            maxRotation: 0,
-            autoSkip: true,
-            maxTicksLimit: 8,
-          },
-        },
-        yDistance: {
-          type: 'linear',
-          position: 'left',
-          min: 0,
-          max: 80,
-          grid: { color: 'rgba(39, 39, 42, 0.6)' },
-          ticks: {
-            color: '#10b981',
-            font: { family: 'JetBrains Mono', size: 11 },
-            callback: (val) => `${val} cm`,
-          },
-        },
-        yPitch: {
-          type: 'linear',
-          position: 'right',
-          min: -10,
-          max: 50,
-          grid: { drawOnChartArea: false },
-          ticks: {
-            color: '#f59e0b',
-            font: { family: 'JetBrains Mono', size: 11 },
-            callback: (val) => `${val}°`,
-          },
-        },
-      },
     };
   }, []);
 
-  const filteredLogs = useMemo(() => {
-    if (selectedFilter === 'ALL') return eventLog;
-    return eventLog.filter((l) => l.status === selectedFilter);
-  }, [eventLog, selectedFilter]);
+  // WebCam Handler for AI MediaPipe Pose Stream card
+  const toggleCamera = async () => {
+    if (cameraActive) {
+      if (videoRef.current && videoRef.current.srcObject) {
+        videoRef.current.srcObject.getTracks().forEach((track) => track.stop());
+        videoRef.current.srcObject = null;
+      }
+      setCameraActive(false);
+    } else {
+      try {
+        const stream = await navigator.mediaDevices.getUserMedia({ video: { width: 640, height: 480 } });
+        if (videoRef.current) {
+          videoRef.current.srcObject = stream;
+          videoRef.current.play();
+        }
+        setCameraActive(true);
+      } catch (err) {
+        console.warn('Camera permission unavailable:', err);
+      }
+    }
+  };
 
-  const StatusIcon = statusTheme.icon;
+  // Recalibration Action
+  const handleRecalibrate = () => {
+    setIsRecalibrating(true);
+    setRecalibrateSuccess(false);
 
-  const displayName = profile?.full_name || user?.user_metadata?.full_name || user?.email?.split('@')[0] || 'Operator TEGAR';
+    setTimeout(() => {
+      setIsRecalibrating(false);
+      setRecalibrateSuccess(true);
+      setDistance(49.5);
+      setPitch(6.3);
+
+      const newLog = {
+        id: Date.now(),
+        time: new Date().toLocaleTimeString('id-ID', { hour12: false }),
+        badge: 'CALIBRATE',
+        desc: 'Recalibration executed: Ergonomic offsets re-zeroed (Distance: 49.5cm, Pitch: 6.3°)',
+      };
+      setLogs((prev) => [newLog, ...prev.slice(0, 30)]);
+
+      setTimeout(() => setRecalibrateSuccess(false), 2500);
+    }, 600);
+  };
+
+  // Profile data fallback
+  const userName = profile?.full_name || user?.user_metadata?.full_name || 'Dzakii Luqman Faid';
+  const userEmail = user?.email || 'dzakiluqman27@gmail.com';
+
+  // Distance range bar calculation: (0 to 80 cm)
+  const distPercent = Math.min(100, Math.max(0, (distance / 80) * 100));
+
+  // Theming classes
+  const theme = {
+    bg: isDark ? 'bg-[#0c0d14]' : 'bg-[#f4f6fa]',
+    text: isDark ? 'text-white' : 'text-slate-900',
+    card: isDark
+      ? 'bg-[#13141f]/95 border-[#232438]/90 text-white shadow-xl shadow-black/30'
+      : 'bg-white/95 border-slate-200/90 text-slate-800 shadow-xl shadow-slate-200/50',
+    innerFeed: isDark ? 'bg-[#090a10] border-[#1c1d2e]' : 'bg-[#090a10] border-slate-700',
+    sidebar: isDark
+      ? 'bg-[#13141f]/95 border-[#232438]/90'
+      : 'bg-white/95 border-slate-200/90 shadow-md',
+    navInactive: isDark
+      ? 'border-[#232438] bg-[#13141f]/80 text-slate-300 hover:text-white hover:bg-slate-800/60'
+      : 'border-slate-200 bg-white/90 text-slate-600 hover:text-slate-900 shadow-sm',
+    badge: isDark
+      ? 'border-slate-800 bg-slate-900/60 text-slate-400'
+      : 'border-slate-200 bg-slate-100 text-slate-600',
+    muted: isDark ? 'text-slate-400' : 'text-slate-500',
+    dropdown: isDark
+      ? 'bg-[#161726] border-[#28293F] text-slate-200 shadow-2xl'
+      : 'bg-white border-slate-200 text-slate-800 shadow-2xl',
+  };
 
   return (
-    <div className="min-h-screen bg-zinc-950 text-zinc-100 flex flex-col antialiased selection:bg-[#9764E9]/30">
-      {/* TOP NAVIGATION / INDUSTRIAL HEADER */}
-      <header className="border-b border-zinc-800/80 bg-zinc-900/60 sticky top-0 z-30 backdrop-blur-md">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between gap-4">
-          
-          {/* Logo & System Identity */}
-          <div className="flex items-center gap-3">
-            <div className="w-9 h-9 rounded-full overflow-hidden flex items-center justify-center bg-gradient-to-br from-[#28293F] to-[#9764E9] shadow-sm">
-              {!logoError ? (
-                <img
-                  src="/assets/logo tegar background gradient.png"
-                  alt="TEGAR Logo"
-                  onError={() => setLogoError(true)}
-                  className="w-full h-full object-cover"
-                />
+    <div
+      className={`min-h-screen ${theme.bg} ${theme.text} font-['Poppins'] transition-colors duration-300 flex flex-col p-4 sm:p-6 lg:p-8 select-none`}
+    >
+      {/* =========================================
+          TOP HEADER BAR
+      ========================================== */}
+      <header className="w-full flex flex-col md:flex-row items-center justify-between gap-4 mb-8">
+        {/* Left: Brand Logo + Pill Tabs */}
+        <div className="flex items-center gap-4 sm:gap-6 flex-wrap w-full md:w-auto">
+          {/* TEGAR Logo with Gradient Background */}
+          <div className="w-12 h-12 rounded-full overflow-hidden flex items-center justify-center bg-gradient-to-br from-[#28293F] to-[#9764E9] shadow-lg shadow-[#9764E9]/25 shrink-0 ring-1 ring-purple-400/30">
+            <img
+              src="/assets/logo tegar background gradient.png"
+              alt="TEGAR Logo"
+              className="w-full h-full object-cover"
+              onError={(e) => {
+                e.currentTarget.style.display = 'none';
+              }}
+            />
+            <span className="font-bold text-white text-lg">T</span>
+          </div>
+
+          {/* Navigation Pill Tabs */}
+          <nav className="flex items-center gap-2 overflow-x-auto py-1">
+            {navTabs.map((tab) => {
+              const isActive = activeTab === tab;
+              return (
+                <button
+                  key={tab}
+                  onClick={() => setActiveTab(tab)}
+                  className={`rounded-full px-5 py-2 text-sm font-medium transition-all duration-200 cursor-pointer whitespace-nowrap ${
+                    isActive
+                      ? 'bg-gradient-to-r from-[#28293F] to-[#9764E9] text-white shadow-lg shadow-[#9764E9]/30 border border-purple-400/30 ring-1 ring-purple-400/20'
+                      : `${theme.navInactive} border`
+                  }`}
+                >
+                  {tab}
+                </button>
+              );
+            })}
+          </nav>
+        </div>
+
+        {/* Right Action Cluster: Notifications, Theme Switcher, Profile Badge */}
+        <div className="flex items-center gap-3 sm:gap-4 ml-auto relative">
+          {/* Notification Bell */}
+          <div className="relative">
+            <button
+              onClick={() => {
+                setIsNotificationsOpen(!isNotificationsOpen);
+                setIsProfileOpen(false);
+              }}
+              className={`w-10 h-10 rounded-full border flex items-center justify-center transition-all cursor-pointer relative ${
+                theme.navInactive
+              }`}
+              title="Notifikasi"
+            >
+              <Bell className="w-4 h-4" />
+              {/* Red unread dot */}
+              <span className="absolute top-2.5 right-2.5 w-2 h-2 rounded-full bg-red-500 ring-2 ring-[#0c0d14]" />
+            </button>
+
+            {/* Notifications Dropdown */}
+            {isNotificationsOpen && (
+              <div
+                className={`absolute right-0 mt-2 w-72 rounded-2xl border p-3 z-50 animate-in fade-in slide-in-from-top-2 duration-150 ${theme.dropdown}`}
+              >
+                <div className="flex items-center justify-between pb-2 border-b border-slate-800/40 mb-2">
+                  <span className="text-xs font-semibold">Notifikasi Sistem</span>
+                  <span className="text-[10px] text-slate-400">2 Baru</span>
+                </div>
+                <div className="space-y-2 text-xs">
+                  <div className="p-2 rounded-xl bg-[#9764E9]/10 border border-[#9764E9]/30 text-purple-300">
+                    <p className="font-medium text-[11px]">Postur Membungkuk Terdeteksi</p>
+                    <p className="text-[10px] text-slate-400 mt-0.5">14:20:12 — Pitch angle 24.5°</p>
+                  </div>
+                  <div className="p-2 rounded-xl bg-emerald-500/10 border border-emerald-500/30 text-emerald-300">
+                    <p className="font-medium text-[11px]">Sensor Kalibrasi Normal</p>
+                    <p className="text-[10px] text-slate-400 mt-0.5">14:18:22 — HC-SR04 & MPU-6050 OK</p>
+                  </div>
+                </div>
+              </div>
+            )}
+          </div>
+
+          {/* Dark Mode / Light Mode Switcher Toggle */}
+          <div
+            onClick={toggleTheme}
+            className={`w-[72px] h-10 rounded-full border flex items-center p-1 cursor-pointer transition-all duration-300 relative select-none ${
+              isDark ? 'border-[#232438] bg-[#13141f]' : 'border-slate-200 bg-slate-100 shadow-inner'
+            }`}
+            title={isDark ? 'Beralih ke Light Mode' : 'Beralih ke Dark Mode'}
+          >
+            {/* Sliding Pill */}
+            <div
+              className={`w-8 h-8 rounded-full bg-gradient-to-r from-[#28293F] to-[#9764E9] flex items-center justify-center text-white shadow-md transform transition-transform duration-300 ease-out ${
+                isDark ? 'translate-x-0' : 'translate-x-[32px]'
+              }`}
+            >
+              {isDark ? (
+                <Moon className="w-4 h-4 text-purple-200" />
               ) : (
-                <span className="font-mono font-bold text-sm text-zinc-100">T</span>
+                <Sun className="w-4 h-4 text-amber-300" />
               )}
             </div>
-            <div>
-              <div className="flex items-center gap-2">
-                <span className="font-bold tracking-tight text-base text-zinc-100">
-                  TEGAR Telemetry
-                </span>
-                <span className="text-[10px] font-mono uppercase px-1.5 py-0.5 rounded bg-zinc-800 text-zinc-400 border border-zinc-700">
-                  v2.0 Industrial
-                </span>
-              </div>
-              <p className="text-xs text-zinc-500 hidden sm:block">
-                Teknologi Ergonomi Anti Rungkuk — Real-Time IoT Stream
-              </p>
+
+            {/* Inactive Side Icons */}
+            <div className="absolute inset-0 flex items-center justify-between px-2.5 pointer-events-none">
+              <Moon className={`w-3.5 h-3.5 transition-opacity ${isDark ? 'opacity-0' : 'opacity-40 text-slate-600'}`} />
+              <Sun className={`w-3.5 h-3.5 transition-opacity ${isDark ? 'opacity-40 text-slate-400' : 'opacity-0'}`} />
             </div>
           </div>
 
-          {/* Quick Metrics & Controls */}
-          <div className="flex items-center gap-2 sm:gap-3">
-            {/* Live Indicator Dot */}
-            <div className="flex items-center gap-2 px-3 py-1.5 rounded-md bg-zinc-900 border border-zinc-800 text-xs">
-              <span className="relative flex h-2 w-2">
-                {isConnected && (
-                  <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75" />
-                )}
-                <span
-                  className={`relative inline-flex rounded-full h-2 w-2 ${
-                    isConnected ? 'bg-emerald-500' : 'bg-rose-500'
-                  }`}
-                />
-              </span>
-              <span className="font-mono font-medium text-zinc-300">
-                {isConnected ? 'LIVE' : 'OFFLINE'}
-              </span>
-              {isConnected && sampleRateHz > 0 && (
-                <span className="text-zinc-500 font-mono text-[11px] border-l border-zinc-800 pl-2">
-                  {sampleRateHz} Hz
-                </span>
-              )}
+          {/* User Profile Dropdown Pill */}
+          <div className="relative">
+            <div
+              onClick={() => {
+                setIsProfileOpen(!isProfileOpen);
+                setIsNotificationsOpen(false);
+              }}
+              className={`rounded-full border flex items-center gap-2.5 py-1.5 pl-1.5 pr-3.5 cursor-pointer transition-all duration-200 ${
+                theme.navInactive
+              }`}
+            >
+              <div className="w-7 h-7 rounded-full bg-gradient-to-br from-[#7c3aed] to-[#9764E9] text-white font-semibold text-xs flex items-center justify-center shadow-sm">
+                D
+              </div>
+              <div className="flex flex-col text-left leading-tight">
+                <span className="text-xs font-semibold">{userName}</span>
+                <span className={`text-[10px] ${theme.muted} font-normal`}>{userEmail}</span>
+              </div>
+              <ChevronDown className="w-3.5 h-3.5 text-slate-400 ml-1" />
             </div>
 
-            {/* Latency Pill */}
-            {isConnected && latencyMs !== null && (
-              <div className="hidden md:flex items-center gap-1.5 px-2.5 py-1.5 rounded-md bg-zinc-900 border border-zinc-800 text-xs font-mono text-zinc-400">
-                <Clock className="w-3.5 h-3.5 text-zinc-500" />
-                <span>{latencyMs}ms</span>
+            {/* User Dropdown Menu */}
+            {isProfileOpen && (
+              <div
+                className={`absolute right-0 mt-2 w-56 rounded-2xl border p-2 z-50 animate-in fade-in slide-in-from-top-2 duration-150 ${theme.dropdown}`}
+              >
+                <div className="px-3 py-2 border-b border-slate-800/40 mb-1">
+                  <p className="text-xs font-semibold">{userName}</p>
+                  <p className="text-[10px] text-slate-400">{userEmail}</p>
+                </div>
+                <button
+                  onClick={signOut}
+                  className="w-full flex items-center gap-2 px-3 py-2 text-xs text-rose-400 hover:bg-rose-500/10 rounded-xl transition-colors cursor-pointer text-left"
+                >
+                  <LogOut className="w-3.5 h-3.5" />
+                  <span>Logout</span>
+                </button>
               </div>
             )}
-
-            {/* Sound Mute Toggle */}
-            <button
-              onClick={() => setSoundEnabled(!soundEnabled)}
-              title={soundEnabled ? 'Matikan Suara Alarm' : 'Aktifkan Suara Alarm'}
-              className={`p-2 rounded-md border text-xs transition-colors ${
-                soundEnabled
-                  ? 'bg-amber-500/10 border-amber-500/40 text-amber-400'
-                  : 'bg-zinc-900 border-zinc-800 text-zinc-400 hover:text-zinc-200 hover:bg-zinc-800'
-              }`}
-            >
-              {soundEnabled ? <Volume2 className="w-4 h-4" /> : <VolumeX className="w-4 h-4" />}
-            </button>
-
-            {/* Pause/Resume Stream */}
-            <button
-              onClick={() => setIsPaused(!isPaused)}
-              title={isPaused ? 'Resume Stream' : 'Pause Stream'}
-              className={`p-2 rounded-md border text-xs transition-colors ${
-                isPaused
-                  ? 'bg-amber-500/10 border-amber-500/40 text-amber-400'
-                  : 'bg-zinc-900 border-zinc-800 text-zinc-400 hover:text-zinc-200 hover:bg-zinc-800'
-              }`}
-            >
-              {isPaused ? <Play className="w-4 h-4" /> : <Pause className="w-4 h-4" />}
-            </button>
-
-            {/* Manual Reconnect */}
-            <button
-              onClick={() => {
-                if (wsRef.current) wsRef.current.close();
-                connectWebSocket();
-              }}
-              title="Paksa Hubungkan Ulang"
-              className="p-2 rounded-md bg-zinc-900 border border-zinc-800 text-zinc-400 hover:text-zinc-200 hover:bg-zinc-800 transition-colors"
-            >
-              <RefreshCw className="w-4 h-4" />
-            </button>
-
-            {/* User Profile & Sign Out Dropdown/Button */}
-            <div className="flex items-center gap-2 pl-2 border-l border-zinc-800">
-              <div className="hidden lg:flex flex-col text-right">
-                <span className="text-xs font-semibold text-zinc-200 leading-tight">
-                  {displayName}
-                </span>
-                <span className="text-[10px] text-zinc-500 font-mono">
-                  {user?.email || 'operator@tegar.iot'}
-                </span>
-              </div>
-
-              <button
-                onClick={signOut}
-                title="Keluar dari akun (Sign Out)"
-                className="flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-zinc-900 hover:bg-rose-950/40 border border-zinc-800 hover:border-rose-800/60 text-zinc-300 hover:text-rose-300 text-xs transition-all"
-              >
-                <LogOut className="w-3.5 h-3.5" />
-                <span className="hidden sm:inline">Logout</span>
-              </button>
-            </div>
           </div>
         </div>
       </header>
 
-      {/* MAIN TELEMETRY CONTENT */}
-      <main className="flex-1 max-w-7xl w-full mx-auto p-4 sm:p-6 lg:p-8 space-y-6">
-        
-        {/* HERO STATUS BANNER */}
-        <div
-          className={`relative overflow-hidden rounded-xl border p-6 transition-all duration-300 ${statusTheme.bg} ${statusTheme.glow}`}
+      {/* =========================================
+          MAIN LAYOUT: LEFT SIDEBAR + CONTENT BENTO
+      ========================================== */}
+      <div className="w-full flex flex-col lg:flex-row gap-6 items-start">
+        {/* Left Vertical Pill Sidebar */}
+        <aside
+          className={`hidden lg:flex w-16 rounded-[34px] border ${theme.sidebar} backdrop-blur-md flex-col items-center justify-between py-6 self-stretch min-h-[580px] shrink-0 transition-all`}
         >
-          <div className="flex flex-col md:flex-row items-start md:items-center justify-between gap-4 relative z-10">
-            <div className="flex items-center gap-4">
-              <div className="p-3.5 rounded-xl bg-black/40 border border-white/10 backdrop-blur-sm">
-                <StatusIcon className="w-8 h-8" />
-              </div>
-              <div>
-                <div className="flex items-center gap-2.5">
-                  <span className={`px-2.5 py-0.5 rounded-full text-xs font-extrabold tracking-wide ${statusTheme.badge}`}>
-                    {statusTheme.label}
-                  </span>
-                  <span className="text-xs text-zinc-400 font-mono">
-                    Updated {new Date(telemetry.timestamp).toLocaleTimeString('id-ID')}
-                  </span>
-                </div>
-                <h1 className="text-xl sm:text-2xl font-bold tracking-tight text-white mt-1">
-                  {statusTheme.sub}
-                </h1>
-              </div>
-            </div>
-
-            <div className="flex items-center gap-6 self-stretch md:self-auto justify-between md:justify-end border-t md:border-t-0 border-white/10 pt-3 md:pt-0">
-              <div className="text-left md:text-right font-mono">
-                <div className="text-xs text-zinc-400">Total Packets</div>
-                <div className="text-lg font-bold text-zinc-200">{packetCount.toLocaleString()}</div>
-              </div>
-              <div className="text-right font-mono">
-                <div className="text-xs text-zinc-400">Ergonomic Score</div>
-                <div className={`text-lg font-bold ${complianceRate > 80 ? 'text-emerald-400' : 'text-amber-400'}`}>
-                  {complianceRate}%
-                </div>
-              </div>
-            </div>
-          </div>
-        </div>
-
-        {/* METRICS KPI GRID */}
-        <section className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-          {/* Card 1: Jarak Ultrasonik */}
-          <div className="bg-zinc-900/60 border border-zinc-800 rounded-xl p-5 relative overflow-hidden backdrop-blur-sm">
-            <div className="flex items-center justify-between text-zinc-400 text-xs font-medium mb-3">
-              <span className="flex items-center gap-1.5">
-                <Layers className="w-4 h-4 text-emerald-400" />
-                Jarak Sensor (HC-SR04)
-              </span>
-              <span className="font-mono text-[11px] text-zinc-500">Normal: 40-70cm</span>
-            </div>
-            <div className="flex items-baseline gap-2">
-              <span className="text-4xl font-extrabold font-mono text-zinc-100 tracking-tight">
-                {telemetry.distance.toFixed(1)}
-              </span>
-              <span className="text-sm font-semibold text-zinc-400">cm</span>
-            </div>
-            <div className="mt-3 flex items-center justify-between text-[11px] text-zinc-500 font-mono pt-3 border-t border-zinc-800/80">
-              <span>Min: {stats.minDist !== null ? stats.minDist.toFixed(1) : '--'} cm</span>
-              <span>Max: {stats.maxDist !== null ? stats.maxDist.toFixed(1) : '--'} cm</span>
-            </div>
+          {/* Active Dashboard Grid Icon */}
+          <div
+            className="w-11 h-11 rounded-2xl bg-gradient-to-br from-[#28293F] to-[#4c3275] border border-purple-500/40 text-white flex items-center justify-center shadow-lg shadow-[#9764E9]/25 cursor-pointer"
+            title="Dashboard Overview"
+          >
+            <LayoutGrid className="w-5 h-5 text-purple-200" />
           </div>
 
-          {/* Card 2: Sudut Kemiringan */}
-          <div className="bg-zinc-900/60 border border-zinc-800 rounded-xl p-5 relative overflow-hidden backdrop-blur-sm">
-            <div className="flex items-center justify-between text-zinc-400 text-xs font-medium mb-3">
-              <span className="flex items-center gap-1.5">
-                <Compass className="w-4 h-4 text-amber-400" />
-                Sudut Kemiringan (MPU-6050)
-              </span>
-              <span className="font-mono text-[11px] text-zinc-500">Normal: 0-15°</span>
-            </div>
-            <div className="flex items-baseline gap-2">
-              <span className="text-4xl font-extrabold font-mono text-zinc-100 tracking-tight">
-                {telemetry.pitch.toFixed(1)}
-              </span>
-              <span className="text-sm font-semibold text-zinc-400">derajat (°)</span>
-            </div>
-            <div className="mt-3 flex items-center justify-between text-[11px] text-zinc-500 font-mono pt-3 border-t border-zinc-800/80">
-              <span>Min: {stats.minPitch !== null ? stats.minPitch.toFixed(1) : '--'}°</span>
-              <span>Max: {stats.maxPitch !== null ? stats.maxPitch.toFixed(1) : '--'}°</span>
-            </div>
-          </div>
+          {/* Bottom Logout Icon */}
+          <button
+            onClick={signOut}
+            title="Logout dari Akun"
+            className="p-2.5 rounded-2xl text-slate-400 hover:text-rose-400 hover:bg-rose-500/10 transition-colors cursor-pointer"
+          >
+            <LogOut className="w-5 h-5" />
+          </button>
+        </aside>
 
-          {/* Card 3: Status Ergonomi */}
-          <div className="bg-zinc-900/60 border border-zinc-800 rounded-xl p-5 relative overflow-hidden backdrop-blur-sm">
-            <div className="flex items-center justify-between text-zinc-400 text-xs font-medium mb-3">
-              <span className="flex items-center gap-1.5">
-                <ShieldCheck className="w-4 h-4 text-cyan-400" />
-                Status Postur Tubuh
-              </span>
-              <span className="font-mono text-[11px] text-zinc-500">Real-time</span>
-            </div>
-            <div className="flex items-baseline gap-2">
-              <span className={`text-2xl font-extrabold tracking-tight ${
-                telemetry.status === 'BAHAYA' ? 'text-rose-400' : telemetry.status === 'WASPADA' ? 'text-amber-400' : 'text-emerald-400'
-              }`}>
-                {telemetry.status}
-              </span>
-            </div>
-            <div className="mt-3 flex items-center justify-between text-[11px] text-zinc-500 font-mono pt-3 border-t border-zinc-800/80">
-              <span className="text-emerald-400">A: {stats.amanCount}</span>
-              <span className="text-amber-400">W: {stats.waspadaCount}</span>
-              <span className="text-rose-400">B: {stats.bahayaCount}</span>
-            </div>
-          </div>
-
-          {/* Card 4: Koneksi Hardware ESP */}
-          <div className="bg-zinc-900/60 border border-zinc-800 rounded-xl p-5 relative overflow-hidden backdrop-blur-sm">
-            <div className="flex items-center justify-between text-zinc-400 text-xs font-medium mb-3">
-              <span className="flex items-center gap-1.5">
-                <Cpu className="w-4 h-4 text-indigo-400" />
-                Kanal Bridge Serial
-              </span>
-              <span className="font-mono text-[11px] text-zinc-500">COM Serial</span>
-            </div>
-            <div className="flex items-baseline gap-2">
-              <span className="text-lg font-bold font-mono text-zinc-200">
-                {isConnected ? 'ESP-12E NodeMCU' : 'Disconnect'}
-              </span>
-            </div>
-            <div className="mt-3 flex items-center justify-between text-[11px] text-zinc-500 font-mono pt-3 border-t border-zinc-800/80">
-              <span>Baud: 115200</span>
-              <span className={isConnected ? 'text-emerald-400' : 'text-rose-400'}>
-                {isConnected ? 'ONLINE' : 'WAITING'}
-              </span>
-            </div>
-          </div>
-        </section>
-
-        {/* REALTIME CHART SECTION */}
-        <section className="bg-zinc-900/60 border border-zinc-800 rounded-xl p-5 backdrop-blur-sm">
-          <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 mb-4">
+        {/* Main Dashboard Area */}
+        <div className="flex-1 w-full space-y-6">
+          {/* Main Dashboard Header Row: Title & Recalibration Button */}
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
             <div>
-              <h2 className="text-base font-bold text-zinc-100 flex items-center gap-2">
-                <Activity className="w-4 h-4 text-[#9764E9]" />
-                Grafik Telemetri Real-Time Jarak & Sudut Kemiringan
-              </h2>
-              <p className="text-xs text-zinc-500 mt-0.5">
-                Visualisasi pergerakan dinamis pengguna terhadap threshold postur ergonomis
+              <h1 className="text-2xl sm:text-3xl font-bold tracking-tight">Dashboard</h1>
+              <p className={`text-xs sm:text-sm ${theme.muted} mt-0.5`}>
+                Real-time monitoring for your ergonomic devices
               </p>
             </div>
-            <div className="flex items-center gap-2 text-xs font-mono">
-              <span className="flex items-center gap-1.5 text-emerald-400">
-                <span className="w-2.5 h-2.5 rounded-full bg-emerald-500/30 border border-emerald-400" />
-                Distance (cm)
-              </span>
-              <span className="flex items-center gap-1.5 text-amber-400 ml-2">
-                <span className="w-2.5 h-2.5 rounded-full bg-amber-500/30 border border-amber-400" />
-                Pitch (°)
-              </span>
-            </div>
+
+            {/* Recalibration Button */}
+            <button
+              onClick={handleRecalibrate}
+              disabled={isRecalibrating}
+              className="rounded-full px-7 py-2.5 bg-gradient-to-r from-[#28293F] to-[#9764E9] text-white text-sm font-medium hover:brightness-110 active:scale-95 transition-all duration-200 shadow-lg shadow-[#9764E9]/30 border border-purple-400/25 flex items-center justify-center gap-2 cursor-pointer shrink-0 disabled:opacity-75"
+            >
+              <RefreshCw
+                className={`w-4 h-4 ${isRecalibrating ? 'animate-spin' : ''}`}
+              />
+              <span>{isRecalibrating ? 'Recalibrating...' : 'Recalibration'}</span>
+            </button>
           </div>
 
-          <div className="w-full h-72 sm:h-80">
-            <Line data={chartData} options={chartOptions} />
-          </div>
-        </section>
-
-        {/* EVENT AUDIT TRAIL LOG */}
-        <section className="bg-zinc-900/60 border border-zinc-800 rounded-xl overflow-hidden backdrop-blur-sm">
-          <div className="p-4 border-b border-zinc-800 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
-            <div>
-              <h3 className="text-sm font-bold text-zinc-200">
-                Catatan Kejadian Telemetri (Event Log)
-              </h3>
-              <p className="text-xs text-zinc-500">
-                Rekaman transisi status ergonomis dan peringatan sensor
-              </p>
-            </div>
-            <div className="flex items-center gap-2">
-              {['ALL', 'BAHAYA', 'WASPADA', 'AMAN', 'SYSTEM'].map((filter) => (
-                <button
-                  key={filter}
-                  onClick={() => setSelectedFilter(filter)}
-                  className={`px-2.5 py-1 rounded text-[11px] font-semibold transition-colors ${
-                    selectedFilter === filter
-                      ? 'bg-zinc-700 text-white'
-                      : 'bg-zinc-900 text-zinc-400 hover:text-zinc-200 hover:bg-zinc-800'
-                  }`}
+          {/* Bento-Grid Layout (Exact 2-Column Structure Matching Reference) */}
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-stretch">
+            {/* ====================================================
+                LEFT COLUMN (Span 7 or ~60%): Distance, Pitch, Graph
+            ==================================================== */}
+            <div className="lg:col-span-7 flex flex-col gap-6">
+              {/* Row 1: Dual Cards (Distance & Pitch) */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-6">
+                {/* CARD 1: Distance (HC-SR04) */}
+                <div
+                  className={`rounded-3xl p-6 border ${theme.card} backdrop-blur-md flex flex-col justify-between`}
                 >
-                  {filter}
-                </button>
-              ))}
-              <button
-                onClick={() => setEventLog([])}
-                title="Hapus Rekaman Log"
-                className="p-1.5 rounded text-zinc-500 hover:text-zinc-300 hover:bg-zinc-800 transition-colors ml-1"
-              >
-                <Trash2 className="w-3.5 h-3.5" />
-              </button>
-            </div>
-          </div>
+                  {/* Card Header */}
+                  <div className="flex items-center justify-between">
+                    <div className="flex items-center gap-2">
+                      <SensorGlyph className="w-4 h-4 text-[#9764E9]" />
+                      <span className="font-medium text-sm sm:text-base">Distance</span>
+                    </div>
+                    <span
+                      className={`text-[11px] font-mono border rounded-full px-2.5 py-0.5 ${theme.badge}`}
+                    >
+                      HC-SR04
+                    </span>
+                  </div>
 
-          <div className="max-h-64 overflow-y-auto font-mono text-xs">
-            <table className="w-full text-left">
-              <thead className="bg-zinc-900/90 border-b border-zinc-800 text-zinc-400 uppercase text-[10px]">
-                <tr>
-                  <th className="py-2.5 px-4">Waktu</th>
-                  <th className="py-2.5 px-4">Tingkat Status</th>
-                  <th className="py-2.5 px-4">Deskripsi Kejadian</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-zinc-800/50">
-                {filteredLogs.length === 0 ? (
-                  <tr>
-                    <td colSpan={3} className="py-6 text-center text-zinc-500 font-sans">
-                      Tidak ada rekaman log untuk filter ini.
-                    </td>
-                  </tr>
-                ) : (
-                  filteredLogs.map((log) => {
-                    let badgeClass = 'bg-zinc-800 text-zinc-300';
-                    if (log.status === 'BAHAYA') badgeClass = 'bg-rose-950/80 text-rose-400 border border-rose-800/50';
-                    else if (log.status === 'WASPADA') badgeClass = 'bg-amber-950/80 text-amber-400 border border-amber-800/50';
-                    else if (log.status === 'AMAN') badgeClass = 'bg-emerald-950/80 text-emerald-400 border border-emerald-800/50';
-                    else if (log.status === 'SYSTEM') badgeClass = 'bg-cyan-950/80 text-cyan-400 border border-cyan-800/50';
+                  {/* Main Metric */}
+                  <div className="my-5">
+                    <div className="flex items-baseline">
+                      <span className="text-5xl font-light tracking-tight">
+                        {distance.toFixed(1)}
+                      </span>
+                      <span className={`text-xl font-light ml-1.5 ${theme.muted}`}>cm</span>
+                    </div>
+                    <p className={`text-xs ${theme.muted} mt-1`}>
+                      Distance from head to screen
+                    </p>
+                  </div>
+
+                  {/* Color-Coded Horizontal Range Bar */}
+                  <div className="w-full">
+                    {/* Ticks Above Bar */}
+                    <div className="relative text-[10px] text-slate-400 font-mono mb-1.5 h-3.5">
+                      <span className="absolute left-0">0 cm</span>
+                      <span className="absolute left-[31.25%] -translate-x-1/2">25 cm</span>
+                      <span className="absolute left-[56.25%] -translate-x-1/2">45 cm</span>
+                    </div>
+
+                    {/* Bar Track with 3 Segments */}
+                    <div className="relative w-full h-2.5 rounded-full overflow-visible flex items-center">
+                      <div className="w-full h-full rounded-full overflow-hidden flex">
+                        {/* Red Zone (0 - 25 cm) */}
+                        <div className="w-[31.25%] bg-[#ef4444] h-full" />
+                        {/* Orange Zone (25 - 45 cm) */}
+                        <div className="w-[25%] bg-[#f97316] h-full" />
+                        {/* Green Zone (45 - 80+ cm) */}
+                        <div className="flex-1 bg-[#10b981] h-full" />
+                      </div>
+
+                      {/* White Position Indicator Dot */}
+                      <div
+                        className="absolute top-1/2 -translate-y-1/2 w-3.5 h-3.5 rounded-full bg-white ring-4 ring-white/20 shadow-md transition-all duration-300 -translate-x-1/2 pointer-events-none"
+                        style={{ left: `${distPercent}%` }}
+                      />
+                    </div>
+
+                    {/* Min/Max Labels Below Bar */}
+                    <div className="flex justify-between items-center text-[10px] text-slate-400 font-mono mt-3">
+                      <span>Min: 10.0 cm</span>
+                      <span>Max: 57.9 cm</span>
+                    </div>
+                  </div>
+                </div>
+
+                {/* CARD 2: Pitch (MPU-6050) */}
+                <div
+                  className={`rounded-3xl p-6 border ${theme.card} backdrop-blur-md flex flex-col justify-between`}
+                >
+                  {/* Card Header */}
+                  <div className="flex items-center justify-between">
+                    <div className="flex items-center gap-2">
+                      <SensorGlyph className="w-4 h-4 text-[#9764E9]" />
+                      <span className="font-medium text-sm sm:text-base">Pitch</span>
+                    </div>
+                    <span
+                      className={`text-[11px] font-mono border rounded-full px-2.5 py-0.5 ${theme.badge}`}
+                    >
+                      MPU-6050
+                    </span>
+                  </div>
+
+                  {/* Main Metric */}
+                  <div className="my-3">
+                    <div className="flex items-baseline">
+                      <span className="text-5xl font-light tracking-tight">
+                        {pitch.toFixed(1)}
+                      </span>
+                      <span className={`text-base font-light ml-1.5 ${theme.muted}`}>
+                        ° (degree)
+                      </span>
+                    </div>
+                    <p className={`text-xs ${theme.muted} mt-1`}>
+                      Distance from head to screen
+                    </p>
+                  </div>
+
+                  {/* Semicircular Gauge Arc */}
+                  <PitchGauge pitch={pitch} isDark={isDark} />
+
+                  {/* Min/Max Labels Below Gauge */}
+                  <div className="flex justify-between items-center text-[10px] text-slate-400 font-mono mt-2">
+                    <span>Min: 10.0 cm</span>
+                    <span>Max: 57.9 cm</span>
+                  </div>
+                </div>
+              </div>
+
+              {/* Row 2: Wide Card (Real-Time Graph Dual Sensor) */}
+              <div
+                className={`rounded-3xl p-6 border ${theme.card} backdrop-blur-md flex flex-col justify-between`}
+              >
+                {/* Header */}
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 mb-4">
+                  <div className="flex items-center gap-2">
+                    <SensorGlyph className="w-4 h-4 text-[#9764E9]" />
+                    <span className="font-medium text-sm sm:text-base">
+                      Real-Time Graph (Dual Sensor)
+                    </span>
+                  </div>
+
+                  {/* Dual Legends */}
+                  <div className="flex items-center gap-3 text-xs font-mono">
+                    <div className="flex items-center gap-1.5">
+                      <span className="w-2.5 h-2.5 rounded-full bg-[#06b6d4]" />
+                      <span className={theme.muted}>Distance</span>
+                    </div>
+                    <div className="flex items-center gap-1.5">
+                      <span className="w-2.5 h-2.5 rounded-full bg-[#a855f7]" />
+                      <span className={theme.muted}>Pitch</span>
+                    </div>
+                  </div>
+                </div>
+
+                {/* Graph Visualization */}
+                <DualSensorGraph
+                  isDark={isDark}
+                  hoveredPoint={hoveredGraphPoint}
+                  setHoveredPoint={setHoveredGraphPoint}
+                />
+
+                {/* X-Axis Time Marks */}
+                <div className="flex justify-between items-center text-[11px] font-mono mt-3 pt-2 border-t border-slate-800/40">
+                  <span className="text-slate-500">-60 detik</span>
+                  <span className="text-slate-500">-45 detik</span>
+                  <span className="text-slate-500">-30 detik</span>
+                  <span className="text-slate-500">-15 detik</span>
+                  <span className="text-emerald-400 font-semibold">Sekarang (0s)</span>
+                </div>
+              </div>
+            </div>
+
+            {/* ====================================================
+                RIGHT COLUMN (Span 5 or ~40%): AI Stream & Logs
+            ==================================================== */}
+            <div className="lg:col-span-5 flex flex-col gap-6">
+              {/* CARD 3: AI MediaPipe Pose Stream (OV3660) */}
+              <div
+                className={`rounded-3xl p-6 border ${theme.card} backdrop-blur-md flex flex-col justify-between`}
+              >
+                {/* Header */}
+                <div className="flex items-center justify-between">
+                  <div className="flex items-center gap-2">
+                    <SensorGlyph className="w-4 h-4 text-[#9764E9]" />
+                    <span className="font-medium text-sm sm:text-base">
+                      AI MediaPipe Pose Stream
+                    </span>
+                  </div>
+                  <span
+                    className={`text-[11px] font-mono border rounded-full px-2.5 py-0.5 ${theme.badge}`}
+                  >
+                    OV3660
+                  </span>
+                </div>
+
+                {/* Video Feed Container */}
+                <div
+                  className={`w-full aspect-[16/11] rounded-2xl border ${theme.innerFeed} relative overflow-hidden flex items-center justify-center my-4`}
+                >
+                  {/* Camera Video Stream Element */}
+                  <video
+                    ref={videoRef}
+                    playsInline
+                    muted
+                    className={`w-full h-full object-cover ${cameraActive ? 'block' : 'hidden'}`}
+                  />
+
+                  {/* Dark Feed Placeholder & Scanline Effect */}
+                  {!cameraActive && (
+                    <div className="absolute inset-0 flex flex-col items-center justify-center p-4 text-center">
+                      <div className="w-12 h-12 rounded-2xl bg-slate-900/80 border border-slate-800 flex items-center justify-center text-slate-500 mb-2">
+                        <Camera className="w-5 h-5 text-purple-400" />
+                      </div>
+                      <p className="text-xs text-slate-400 font-medium">
+                        Live Video Feed (OV3660 Standby)
+                      </p>
+                      <button
+                        onClick={toggleCamera}
+                        className="mt-3 px-3 py-1.5 rounded-full text-[11px] font-mono bg-purple-950/40 border border-purple-500/40 text-purple-300 hover:bg-purple-900/60 transition-colors cursor-pointer"
+                      >
+                        Buka Kamera Pose
+                      </button>
+                    </div>
+                  )}
+
+                  {/* Camera Stop Overlay Button */}
+                  {cameraActive && (
+                    <button
+                      onClick={toggleCamera}
+                      className="absolute top-2 right-2 p-1.5 rounded-lg bg-black/60 text-white hover:bg-black/90 transition-colors cursor-pointer"
+                      title="Matikan Kamera"
+                    >
+                      <CameraOff className="w-4 h-4 text-rose-400" />
+                    </button>
+                  )}
+                </div>
+
+                {/* Latency Indicator */}
+                <div className="flex justify-end text-[11px] text-slate-400 font-mono">
+                  <span>Latency: {latencyMs} ms</span>
+                </div>
+              </div>
+
+              {/* CARD 5: Logs (HC-SR04) */}
+              <div
+                className={`rounded-3xl p-6 border ${theme.card} backdrop-blur-md flex flex-col justify-between flex-1`}
+              >
+                {/* Header */}
+                <div className="flex items-center justify-between mb-3">
+                  <div className="flex items-center gap-2">
+                    <SensorGlyph className="w-4 h-4 text-[#9764E9]" />
+                    <span className="font-medium text-sm sm:text-base">Logs</span>
+                  </div>
+                  <span
+                    className={`text-[11px] font-mono border rounded-full px-2.5 py-0.5 ${theme.badge}`}
+                  >
+                    HC-SR04
+                  </span>
+                </div>
+
+                {/* Audit Logs Content Container */}
+                <div
+                  className={`w-full rounded-2xl border ${theme.innerFeed} p-3.5 max-h-[220px] overflow-y-auto space-y-2 font-mono text-xs`}
+                >
+                  {logs.map((log) => {
+                    let badgeColor = 'bg-slate-800 text-slate-300';
+                    if (log.badge === 'BAHAYA')
+                      badgeColor = 'bg-rose-950/80 text-rose-400 border border-rose-800/40';
+                    else if (log.badge === 'WASPADA')
+                      badgeColor = 'bg-amber-950/80 text-amber-400 border border-amber-800/40';
+                    else if (log.badge === 'AMAN')
+                      badgeColor = 'bg-emerald-950/80 text-emerald-400 border border-emerald-800/40';
+                    else if (log.badge === 'CALIBRATE')
+                      badgeColor = 'bg-purple-950/80 text-purple-300 border border-purple-800/40';
+                    else if (log.badge === 'SYSTEM')
+                      badgeColor = 'bg-cyan-950/80 text-cyan-400 border border-cyan-800/40';
 
                     return (
-                      <tr key={log.id} className="hover:bg-zinc-900/40 transition-colors">
-                        <td className="py-2 px-4 text-zinc-500 whitespace-nowrap">{log.time}</td>
-                        <td className="py-2 px-4 whitespace-nowrap">
-                          <span className={`px-2 py-0.5 rounded text-[10px] font-bold ${badgeClass}`}>
-                            {log.status}
-                          </span>
-                        </td>
-                        <td className="py-2 px-4 text-zinc-300">{log.message}</td>
-                      </tr>
+                      <div
+                        key={log.id}
+                        className="flex items-start gap-2.5 pb-2 border-b border-slate-800/30 last:border-0"
+                      >
+                        <span className="text-slate-500 shrink-0 text-[11px]">{log.time}</span>
+                        <span
+                          className={`text-[9px] font-bold px-1.5 py-0.5 rounded shrink-0 ${badgeColor}`}
+                        >
+                          {log.badge}
+                        </span>
+                        <span className={`text-[11px] leading-tight ${theme.muted}`}>
+                          {log.desc}
+                        </span>
+                      </div>
                     );
-                  })
-                )}
-              </tbody>
-            </table>
+                  })}
+                </div>
+              </div>
+            </div>
           </div>
-        </section>
-      </main>
-
-      {/* INDUSTRIAL FOOTER & SYSTEM DIAGNOSTICS */}
-      <footer className="border-t border-zinc-800/80 bg-zinc-900/40 py-4 px-4 sm:px-6 lg:px-8 mt-auto text-xs text-zinc-500">
-        <div className="max-w-7xl mx-auto flex flex-col sm:flex-row items-center justify-between gap-3 font-mono">
-          <div className="flex items-center gap-4">
-            <span className="flex items-center gap-1.5">
-              <Cpu className="w-3.5 h-3.5 text-zinc-400" />
-              ESP8266 (115200 Baud)
-            </span>
-            <span>|</span>
-            <span>Target: COM3 / COM4</span>
-            <span>|</span>
-            <span>Broker: FastAPI /ws/telemetry</span>
-          </div>
-          <div>TEGAR Anti-Rungkuk System &bull; Latency &lt; 50ms Real-Time Stream</div>
         </div>
-      </footer>
+      </div>
     </div>
   );
 }
