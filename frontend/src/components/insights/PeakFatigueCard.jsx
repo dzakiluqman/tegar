@@ -58,8 +58,8 @@ export default function PeakFatigueCard({ timeFilter = 'today', isDark = true })
     <div
       className={`rounded-3xl p-6 border backdrop-blur-md flex flex-col justify-between h-full transition-all duration-300 ${
         isDark
-          ? 'bg-slate-900/60 border-slate-800/80 text-white shadow-xl shadow-black/20'
-          : 'bg-white/95 border-slate-200 text-slate-900 shadow-xl shadow-slate-200/50'
+          ? 'bg-[#13141f]/95 border-[#232438]/90 text-white shadow-xl shadow-black/30'
+          : 'bg-white/95 border-slate-200/90 text-slate-800 shadow-xl shadow-slate-200/50'
       }`}
     >
       {/* Header Area */}
@@ -99,8 +99,8 @@ export default function PeakFatigueCard({ timeFilter = 'today', isDark = true })
       <div
         className={`rounded-2xl p-4 sm:p-5 border transition-colors ${
           isDark
-            ? 'bg-[#070912]/90 border-slate-800/80 shadow-inner'
-            : 'bg-slate-50/90 border-slate-200/80'
+            ? 'bg-[#090a10] border-[#1c1d2e] shadow-inner'
+            : 'bg-slate-50 border-slate-200'
         }`}
       >
         <div className="flex items-end justify-between gap-1.5 sm:gap-2.5 w-full">
@@ -138,8 +138,8 @@ export default function PeakFatigueCard({ timeFilter = 'today', isDark = true })
                   className={`w-full max-w-[44px] h-36 sm:h-44 rounded-2xl overflow-hidden flex flex-col justify-end transition-all duration-200 ${
                     isDark
                       ? isSelected
-                        ? 'bg-[#181b2e] ring-1 ring-purple-400/40 shadow-md'
-                        : 'bg-[#101322] group-hover:bg-[#151829]'
+                        ? 'bg-[#1c1d2e] ring-1 ring-purple-400/40 shadow-md'
+                        : 'bg-[#111220] group-hover:bg-[#161728]'
                       : isSelected
                       ? 'bg-slate-200 ring-1 ring-purple-400/50'
                       : 'bg-slate-200/80 group-hover:bg-slate-200'

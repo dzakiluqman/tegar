@@ -117,8 +117,8 @@ export default function AiInsightsCard({ timeFilter = 'today', isDark = true }) 
     <div
       className={`rounded-3xl p-6 border backdrop-blur-md flex flex-col justify-between h-full transition-all duration-300 ${
         isDark
-          ? 'bg-slate-900/60 border-slate-800/80 text-white shadow-xl shadow-black/20'
-          : 'bg-white/95 border-slate-200 text-slate-900 shadow-xl shadow-slate-200/50'
+          ? 'bg-[#13141f]/95 border-[#232438]/90 text-white shadow-xl shadow-black/30'
+          : 'bg-white/95 border-slate-200/90 text-slate-800 shadow-xl shadow-slate-200/50'
       }`}
     >
       {/* Header Area - Clean, focused without badges */}
@@ -143,8 +143,8 @@ export default function AiInsightsCard({ timeFilter = 'today', isDark = true }) 
               className={`rounded-2xl p-3.5 sm:p-4 border transition-all duration-200 flex items-start gap-3.5 ${
                 isDark
                   ? isDone
-                    ? 'bg-slate-900/30 border-slate-800/40 opacity-50'
-                    : 'bg-slate-900/50 border-slate-800/80 hover:border-slate-700'
+                    ? 'bg-[#090a10]/40 border-[#1c1d2e]/40 opacity-50'
+                    : 'bg-[#090a10]/80 border-[#1c1d2e] hover:border-[#28293F]'
                   : isDone
                   ? 'bg-slate-100/60 border-slate-200 opacity-50'
                   : 'bg-slate-50/80 border-slate-200 shadow-sm hover:border-slate-300'
@@ -152,7 +152,7 @@ export default function AiInsightsCard({ timeFilter = 'today', isDark = true }) 
             >
               <div
                 className={`w-8 h-8 rounded-xl flex items-center justify-center shrink-0 mt-0.5 ${
-                  isDark ? 'bg-slate-800/60' : 'bg-slate-200/60'
+                  isDark ? 'bg-[#13141f] border border-[#232438]' : 'bg-slate-200/60'
                 }`}
               >
                 <IconComponent className={`w-4 h-4 ${item.iconColor}`} />

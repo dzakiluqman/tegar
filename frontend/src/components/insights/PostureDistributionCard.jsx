@@ -53,8 +53,8 @@ export default function PostureDistributionCard({ timeFilter = 'today', isDark =
     <div
       className={`rounded-3xl p-6 border backdrop-blur-md flex flex-col justify-between h-full transition-all duration-300 ${
         isDark
-          ? 'bg-slate-900/60 border-slate-800/80 text-white shadow-xl shadow-black/20'
-          : 'bg-white/95 border-slate-200 text-slate-900 shadow-xl shadow-slate-200/50'
+          ? 'bg-[#13141f]/95 border-[#232438]/90 text-white shadow-xl shadow-black/30'
+          : 'bg-white/95 border-slate-200/90 text-slate-800 shadow-xl shadow-slate-200/50'
       }`}
     >
       {/* Header */}
@@ -96,7 +96,7 @@ export default function PostureDistributionCard({ timeFilter = 'today', isDark =
             </span>
 
             {/* Comparative Horizontal Progress Bar */}
-            <div className="flex-1 h-2.5 sm:h-3 rounded-full bg-slate-800/60 overflow-hidden flex shadow-inner">
+            <div className={`flex-1 h-2.5 sm:h-3 rounded-full overflow-hidden flex shadow-inner ${isDark ? 'bg-[#090a10] border border-[#1c1d2e]' : 'bg-slate-200'}`}>
               {/* Upright Segment (Purple Gradient) */}
               <div
                 className="bg-gradient-to-r from-[#28293F] to-[#9764E9] h-full transition-all duration-500 ease-out"
@@ -120,7 +120,7 @@ export default function PostureDistributionCard({ timeFilter = 'today', isDark =
       </div>
 
       {/* Footer Strip */}
-      <div className="flex items-center justify-between text-xs sm:text-sm text-slate-400 mt-5 pt-3 border-t border-slate-800/60">
+      <div className={`flex items-center justify-between text-xs sm:text-sm text-slate-400 mt-5 pt-3 border-t ${isDark ? 'border-[#1c1d2e]' : 'border-slate-200'}`}>
         <span>Average Sitting Duration:</span>
         <span className="font-semibold text-slate-200 font-mono">
           {dataset.avgDuration}

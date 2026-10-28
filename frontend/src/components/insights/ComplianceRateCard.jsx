@@ -43,8 +43,8 @@ export default function ComplianceRateCard({ timeFilter = 'today', isDark = true
     <div
       className={`rounded-3xl p-6 border backdrop-blur-md flex flex-col justify-between h-full transition-all duration-300 ${
         isDark
-          ? 'bg-slate-900/60 border-slate-800/80 text-white shadow-xl shadow-black/20'
-          : 'bg-white/95 border-slate-200 text-slate-900 shadow-xl shadow-slate-200/50'
+          ? 'bg-[#13141f]/95 border-[#232438]/90 text-white shadow-xl shadow-black/30'
+          : 'bg-white/95 border-slate-200/90 text-slate-800 shadow-xl shadow-slate-200/50'
       }`}
     >
       {/* Header */}
@@ -78,7 +78,7 @@ export default function ComplianceRateCard({ timeFilter = 'today', isDark = true
             <path
               d="M 32 95 A 68 68 0 0 1 168 95"
               fill="none"
-              stroke={isDark ? '#161828' : '#e2e8f0'}
+              stroke={isDark ? '#1c1d2e' : '#e2e8f0'}
               strokeWidth="12"
               strokeLinecap="round"
             />
@@ -117,7 +117,7 @@ export default function ComplianceRateCard({ timeFilter = 'today', isDark = true
           <div
             className={`rounded-2xl px-4 py-3 border flex items-center justify-between transition-colors ${
               isDark
-                ? 'bg-slate-900/60 border-slate-800/80'
+                ? 'bg-[#090a10] border-[#1c1d2e]'
                 : 'bg-white border-slate-200 shadow-sm'
             }`}
           >
@@ -136,7 +136,7 @@ export default function ComplianceRateCard({ timeFilter = 'today', isDark = true
           <div
             className={`rounded-2xl px-4 py-3 border flex items-center justify-between transition-colors ${
               isDark
-                ? 'bg-slate-900/60 border-slate-800/80'
+                ? 'bg-[#090a10] border-[#1c1d2e]'
                 : 'bg-white border-slate-200 shadow-sm'
             }`}
           >
@@ -155,7 +155,7 @@ export default function ComplianceRateCard({ timeFilter = 'today', isDark = true
           <div
             className={`rounded-2xl px-4 py-3 border flex items-center justify-between transition-colors ${
               isDark
-                ? 'bg-slate-900/60 border-slate-800/80'
+                ? 'bg-[#090a10] border-[#1c1d2e]'
                 : 'bg-white border-slate-200 shadow-sm'
             }`}
           >
@@ -173,7 +173,7 @@ export default function ComplianceRateCard({ timeFilter = 'today', isDark = true
       </div>
 
       {/* Multi-Color Segmented Bottom Progress Bar */}
-      <div className="w-full h-2.5 sm:h-3 rounded-full overflow-hidden flex bg-slate-800/40 mt-5">
+      <div className={`w-full h-2.5 sm:h-3 rounded-full overflow-hidden flex mt-5 ${isDark ? 'bg-[#090a10] border border-[#1c1d2e]' : 'bg-slate-200'}`}>
         <div
           className="bg-[#10b981] h-full transition-all duration-500 ease-out"
           style={{ width: `${data.safePct}%` }}

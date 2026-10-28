@@ -74,19 +74,26 @@ export default function InsightsPage({ onNavigateTab }) {
     }
   };
 
-  // Theming classes matching TEGAR dark slate system
+  // Theming classes synchronized precisely with Dashboard reference
   const theme = {
     bg: isDark ? 'bg-[#090d16]' : 'bg-[#f4f6fa]',
     text: isDark ? 'text-white' : 'text-slate-900',
+    card: isDark
+      ? 'bg-[#13141f]/95 border-[#232438]/90 text-white shadow-xl shadow-black/30'
+      : 'bg-white/95 border-slate-200/90 text-slate-800 shadow-xl shadow-slate-200/50',
+    innerFeed: isDark ? 'bg-[#090a10] border-[#1c1d2e]' : 'bg-[#090a10] border-slate-700',
     sidebar: isDark
-      ? 'bg-slate-900/60 border-slate-800/80'
-      : 'bg-white/95 border-slate-200 shadow-md',
+      ? 'bg-[#13141f]/95 border-[#232438]/90'
+      : 'bg-white/95 border-slate-200/90 shadow-md',
     navInactive: isDark
-      ? 'border-slate-800/80 bg-slate-900/40 text-slate-300 hover:text-white hover:bg-slate-800/60'
+      ? 'border-[#232438] bg-[#13141f]/80 text-slate-300 hover:text-white hover:bg-slate-800/60'
       : 'border-slate-200 bg-white/90 text-slate-600 hover:text-slate-900 shadow-sm',
+    badge: isDark
+      ? 'border-slate-800 bg-slate-900/60 text-slate-400'
+      : 'border-slate-200 bg-slate-100 text-slate-600',
     muted: isDark ? 'text-slate-400' : 'text-slate-500',
     dropdown: isDark
-      ? 'bg-[#13141f] border-slate-800 text-slate-200 shadow-2xl'
+      ? 'bg-[#161726] border-[#28293F] text-slate-200 shadow-2xl'
       : 'bg-white border-slate-200 text-slate-800 shadow-2xl',
   };
 
@@ -183,7 +190,7 @@ export default function InsightsPage({ onNavigateTab }) {
           <div
             onClick={toggleTheme}
             className={`w-[72px] h-10 rounded-full border flex items-center p-1 cursor-pointer transition-all duration-300 relative select-none ${
-              isDark ? 'border-slate-800/80 bg-slate-900/60' : 'border-slate-200 bg-slate-100 shadow-inner'
+              isDark ? 'border-[#232438] bg-[#13141f]' : 'border-slate-200 bg-slate-100 shadow-inner'
             }`}
             title={isDark ? 'Switch to Light Mode' : 'Switch to Dark Mode'}
           >
@@ -262,7 +269,7 @@ export default function InsightsPage({ onNavigateTab }) {
       <div className="w-full flex flex-col lg:flex-row gap-6 items-start">
         {/* Left Vertical Pill Sidebar matching Dashboard */}
         <aside
-          className={`hidden lg:flex w-16 rounded-[34px] border ${theme.sidebar} backdrop-blur-md flex-col items-center justify-between py-6 self-stretch min-h-[680px] shrink-0 transition-all`}
+          className={`hidden lg:flex w-16 rounded-[34px] border ${theme.sidebar} backdrop-blur-md flex-col items-center justify-between py-6 self-stretch min-h-[580px] shrink-0 transition-all`}
         >
           {/* Top Nav Icons */}
           <div className="flex flex-col items-center gap-4">
@@ -319,7 +326,7 @@ export default function InsightsPage({ onNavigateTab }) {
             </div>
 
             {/* Global Filter Tabs: [ Today ] [ Last 7 days ] [ 30 days ] */}
-            <div className="flex items-center gap-2 p-1 rounded-full border border-slate-800/80 bg-slate-900/60 backdrop-blur-md self-start sm:self-auto">
+            <div className={`flex items-center gap-2 p-1 rounded-full border ${theme.sidebar} backdrop-blur-md self-start sm:self-auto`}>
               {[
                 { id: 'today', label: 'Today' },
                 { id: '7d', label: 'Last 7 days' },
