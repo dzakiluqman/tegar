@@ -56,10 +56,10 @@ export default function PeakFatigueCard({ timeFilter = 'today', isDark = true })
 
   return (
     <div
-      className={`rounded-[28px] p-6 border backdrop-blur-md flex flex-col justify-between h-full transition-all duration-300 ${
+      className={`rounded-3xl p-6 border backdrop-blur-md flex flex-col justify-between h-full transition-all duration-300 ${
         isDark
           ? 'bg-slate-900/60 border-slate-800/80 text-white shadow-xl shadow-black/20'
-          : 'bg-white/90 border-slate-200 text-slate-900 shadow-xl shadow-slate-200/50'
+          : 'bg-white/95 border-slate-200 text-slate-900 shadow-xl shadow-slate-200/50'
       }`}
     >
       {/* Header Area */}
@@ -107,12 +107,15 @@ export default function PeakFatigueCard({ timeFilter = 'today', isDark = true })
           {dataset.map((slot, index) => {
             const isSelected = selectedIndex === index;
 
-            // Semantic fill colors based on status
-            let fillClass = 'bg-gradient-to-t from-[#059669] to-[#10b981]';
+            // Deep vertical gradient styling: darker shade at bottom transitioning to rich status color at top
+            let fillGradientClass =
+              'bg-gradient-to-t from-[#02241b] via-[#059669] to-[#10b981] shadow-[0_0_12px_rgba(16,185,129,0.3)]';
             if (slot.status === 'warning') {
-              fillClass = 'bg-gradient-to-t from-[#d97706] to-[#f59e0b]';
+              fillGradientClass =
+                'bg-gradient-to-t from-[#361404] via-[#d97706] to-[#f59e0b] shadow-[0_0_12px_rgba(245,158,11,0.3)]';
             } else if (slot.status === 'danger') {
-              fillClass = 'bg-gradient-to-t from-[#dc2626] to-[#ef4444]';
+              fillGradientClass =
+                'bg-gradient-to-t from-[#3b070c] via-[#dc2626] to-[#ef4444] shadow-[0_0_16px_rgba(239,68,68,0.4)]';
             }
 
             return (
@@ -122,31 +125,32 @@ export default function PeakFatigueCard({ timeFilter = 'today', isDark = true })
                 className="flex-1 flex flex-col items-center cursor-pointer group select-none"
               >
                 {/* White Indicator Dot over Active Column */}
-                <div className="h-3 flex items-center justify-center mb-1">
+                <div className="h-3 flex items-center justify-center mb-1.5">
                   {isSelected ? (
-                    <span className="w-2 h-2 rounded-full bg-white shadow-[0_0_8px_#ffffff] transition-transform duration-200" />
+                    <span className="w-1.5 h-1.5 sm:w-2 sm:h-2 rounded-full bg-white shadow-[0_0_8px_#ffffff] transition-transform duration-200" />
                   ) : (
                     <span className="w-1 h-1 rounded-full bg-transparent group-hover:bg-slate-600 transition-colors" />
                   )}
                 </div>
 
-                {/* Vertical Bar Meter Track Slot */}
+                {/* Vertical Bar Meter Track Slot (Fully-filled Presentation with Rounded Capsule Track) */}
                 <div
-                  className={`w-full max-w-[42px] h-36 sm:h-44 rounded-2xl p-1 flex flex-col justify-end transition-all duration-200 ${
+                  className={`w-full max-w-[44px] h-36 sm:h-44 rounded-2xl overflow-hidden flex flex-col justify-end transition-all duration-200 ${
                     isDark
                       ? isSelected
-                        ? 'bg-[#181b2e] ring-1 ring-purple-400/30'
-                        : 'bg-[#111320] group-hover:bg-[#151829]'
+                        ? 'bg-[#181b2e] ring-1 ring-purple-400/40 shadow-md'
+                        : 'bg-[#101322] group-hover:bg-[#151829]'
                       : isSelected
-                      ? 'bg-slate-200 ring-1 ring-purple-400/40'
-                      : 'bg-slate-200/70 group-hover:bg-slate-200'
+                      ? 'bg-slate-200 ring-1 ring-purple-400/50'
+                      : 'bg-slate-200/80 group-hover:bg-slate-200'
                   }`}
                 >
+                  {/* Vertical Progress Bar Fill with Deep Vertical Gradient & Rounded Top */}
                   <div
-                    className={`w-full rounded-xl transition-all duration-500 ease-out ${fillClass} ${
-                      isSelected ? 'brightness-110 shadow-lg' : 'opacity-90 group-hover:opacity-100'
+                    className={`w-full rounded-2xl transition-all duration-500 ease-out ${fillGradientClass} ${
+                      isSelected ? 'brightness-110' : 'opacity-95 group-hover:opacity-100'
                     }`}
-                    style={{ height: `${Math.max(12, slot.height)}%` }}
+                    style={{ height: `${Math.max(14, slot.height)}%` }}
                   />
                 </div>
 

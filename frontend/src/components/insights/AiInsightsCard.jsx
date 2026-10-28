@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Target, Clock, ShieldCheck, Check, Sparkles, ArrowRight } from 'lucide-react';
+import { Target, Clock, ShieldCheck, Check } from 'lucide-react';
 import SensorGlyph from './SensorGlyph';
 
 const insightsByFilter = {
@@ -115,25 +115,20 @@ export default function AiInsightsCard({ timeFilter = 'today', isDark = true }) 
 
   return (
     <div
-      className={`rounded-[28px] p-6 border backdrop-blur-md flex flex-col justify-between h-full transition-all duration-300 ${
+      className={`rounded-3xl p-6 border backdrop-blur-md flex flex-col justify-between h-full transition-all duration-300 ${
         isDark
           ? 'bg-slate-900/60 border-slate-800/80 text-white shadow-xl shadow-black/20'
-          : 'bg-white/90 border-slate-200 text-slate-900 shadow-xl shadow-slate-200/50'
+          : 'bg-white/95 border-slate-200 text-slate-900 shadow-xl shadow-slate-200/50'
       }`}
     >
-      {/* Header Area */}
-      <div className="flex items-center justify-between gap-3 mb-4">
+      {/* Header Area - Clean, focused without badges */}
+      <div className="flex items-center justify-between mb-4">
         <div className="flex items-center gap-2.5">
           <SensorGlyph className="w-4 h-4 text-[#9764E9]" />
           <h2 className="font-semibold text-base sm:text-lg tracking-tight leading-snug">
             AI Actionable Insights
           </h2>
         </div>
-
-        <span className="hidden sm:inline-flex items-center gap-1 text-[11px] font-mono text-purple-300 bg-[#9764E9]/15 border border-[#9764E9]/30 rounded-full px-2.5 py-0.5">
-          <Sparkles className="w-3 h-3 text-[#9764E9]" />
-          Active Engine
-        </span>
       </div>
 
       {/* List-Structured AI Coach Recommendations */}
@@ -145,19 +140,19 @@ export default function AiInsightsCard({ timeFilter = 'today', isDark = true }) 
           return (
             <div
               key={item.id}
-              className={`rounded-2xl p-3.5 border transition-all duration-200 flex items-start gap-3 ${
+              className={`rounded-2xl p-3.5 sm:p-4 border transition-all duration-200 flex items-start gap-3.5 ${
                 isDark
                   ? isDone
-                    ? 'bg-[#0b0d18]/40 border-slate-800/40 opacity-60'
-                    : 'bg-[#0e101f]/80 border-slate-800/70 hover:border-purple-500/30'
+                    ? 'bg-slate-900/30 border-slate-800/40 opacity-50'
+                    : 'bg-slate-900/50 border-slate-800/80 hover:border-slate-700'
                   : isDone
-                  ? 'bg-slate-100/60 border-slate-200 opacity-60'
-                  : 'bg-white border-slate-200/90 shadow-sm hover:border-purple-400/40'
+                  ? 'bg-slate-100/60 border-slate-200 opacity-50'
+                  : 'bg-slate-50/80 border-slate-200 shadow-sm hover:border-slate-300'
               }`}
             >
               <div
                 className={`w-8 h-8 rounded-xl flex items-center justify-center shrink-0 mt-0.5 ${
-                  isDark ? 'bg-slate-800/60' : 'bg-slate-100'
+                  isDark ? 'bg-slate-800/60' : 'bg-slate-200/60'
                 }`}
               >
                 <IconComponent className={`w-4 h-4 ${item.iconColor}`} />
@@ -173,7 +168,7 @@ export default function AiInsightsCard({ timeFilter = 'today', isDark = true }) 
 
                   <button
                     onClick={() => toggleAcknowledge(item.id)}
-                    className={`text-[10px] font-mono px-2 py-0.5 rounded-lg border transition-all cursor-pointer flex items-center gap-1 ${
+                    className={`text-[10px] font-mono px-2.5 py-0.5 rounded-lg border transition-all cursor-pointer flex items-center gap-1 ${
                       isDone
                         ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/30'
                         : isDark
@@ -202,12 +197,6 @@ export default function AiInsightsCard({ timeFilter = 'today', isDark = true }) 
             </div>
           );
         })}
-      </div>
-
-      {/* Subtle Footer Prompt */}
-      <div className="pt-3 mt-1 border-t border-slate-800/40 flex items-center justify-between text-[11px] text-slate-400">
-        <span>Continuous biomechanical telemetry processing</span>
-        <span className="font-mono text-purple-300 text-[10px]">v2.4 Active</span>
       </div>
     </div>
   );

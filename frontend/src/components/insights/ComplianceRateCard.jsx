@@ -41,10 +41,10 @@ export default function ComplianceRateCard({ timeFilter = 'today', isDark = true
 
   return (
     <div
-      className={`rounded-[28px] p-6 border backdrop-blur-md flex flex-col justify-between h-full transition-all duration-300 ${
+      className={`rounded-3xl p-6 border backdrop-blur-md flex flex-col justify-between h-full transition-all duration-300 ${
         isDark
           ? 'bg-slate-900/60 border-slate-800/80 text-white shadow-xl shadow-black/20'
-          : 'bg-white/90 border-slate-200 text-slate-900 shadow-xl shadow-slate-200/50'
+          : 'bg-white/95 border-slate-200 text-slate-900 shadow-xl shadow-slate-200/50'
       }`}
     >
       {/* Header */}

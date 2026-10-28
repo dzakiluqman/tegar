@@ -5,6 +5,7 @@ const distributionData = {
   today: {
     axisLabel: 'Hours',
     avgDuration: '7.6 hours / day',
+    labelWidthClass: 'w-24 sm:w-28',
     rows: [
       { label: '08.00 - 10.00', upright: 85, slouch: 15 },
       { label: '10.00 - 12.00', upright: 91, slouch: 9 },
@@ -18,6 +19,7 @@ const distributionData = {
   '7d': {
     axisLabel: 'Days',
     avgDuration: '7.8 hours / day',
+    labelWidthClass: 'w-9 sm:w-10', // Compact width to eliminate excessive gap for day abbreviations
     rows: [
       { label: 'Mon', upright: 86, slouch: 14 },
       { label: 'Tue', upright: 89, slouch: 11 },
@@ -31,6 +33,7 @@ const distributionData = {
   '30d': {
     axisLabel: 'Date Range',
     avgDuration: '7.4 hours / day',
+    labelWidthClass: 'w-22 sm:w-24',
     rows: [
       { label: 'Oct 01 - 04', upright: 84, slouch: 16 },
       { label: 'Oct 05 - 08', upright: 88, slouch: 12 },
@@ -48,10 +51,10 @@ export default function PostureDistributionCard({ timeFilter = 'today', isDark =
 
   return (
     <div
-      className={`rounded-[28px] p-6 border backdrop-blur-md flex flex-col justify-between h-full transition-all duration-300 ${
+      className={`rounded-3xl p-6 border backdrop-blur-md flex flex-col justify-between h-full transition-all duration-300 ${
         isDark
           ? 'bg-slate-900/60 border-slate-800/80 text-white shadow-xl shadow-black/20'
-          : 'bg-white/90 border-slate-200 text-slate-900 shadow-xl shadow-slate-200/50'
+          : 'bg-white/95 border-slate-200 text-slate-900 shadow-xl shadow-slate-200/50'
       }`}
     >
       {/* Header */}
@@ -81,17 +84,19 @@ export default function PostureDistributionCard({ timeFilter = 'today', isDark =
         {dataset.axisLabel}
       </div>
 
-      {/* 7 Progress Bar Rows */}
+      {/* 7 Progress Bar Rows with Dynamic Compact Label Spacing */}
       <div className="flex flex-col gap-2.5 my-auto">
         {dataset.rows.map((row) => (
-          <div key={row.label} className="flex items-center gap-3 text-xs font-mono">
-            {/* Row Label */}
-            <span className="w-24 sm:w-28 text-slate-400 text-[11px] sm:text-xs shrink-0">
+          <div key={row.label} className="flex items-center gap-2.5 sm:gap-3 text-xs font-mono">
+            {/* Dynamic Label Width to eliminate awkward whitespace on short labels like 'Mon' */}
+            <span
+              className={`${dataset.labelWidthClass} text-slate-400 text-[11px] sm:text-xs shrink-0 select-none`}
+            >
               {row.label}
             </span>
 
             {/* Comparative Horizontal Progress Bar */}
-            <div className="flex-1 h-2.5 sm:h-3 rounded-full bg-slate-800/40 overflow-hidden flex">
+            <div className="flex-1 h-2.5 sm:h-3 rounded-full bg-slate-800/60 overflow-hidden flex shadow-inner">
               {/* Upright Segment (Purple Gradient) */}
               <div
                 className="bg-gradient-to-r from-[#28293F] to-[#9764E9] h-full transition-all duration-500 ease-out"
@@ -107,7 +112,7 @@ export default function PostureDistributionCard({ timeFilter = 'today', isDark =
             </div>
 
             {/* Percentage Display */}
-            <span className="w-9 sm:w-10 text-right text-[11px] sm:text-xs text-slate-300 font-medium">
+            <span className="w-9 sm:w-10 text-right text-[11px] sm:text-xs text-slate-300 font-medium shrink-0">
               {row.upright}%
             </span>
           </div>
@@ -115,7 +120,7 @@ export default function PostureDistributionCard({ timeFilter = 'today', isDark =
       </div>
 
       {/* Footer Strip */}
-      <div className="flex items-center justify-between text-xs sm:text-sm text-slate-400 mt-5 pt-2 border-t border-slate-800/40">
+      <div className="flex items-center justify-between text-xs sm:text-sm text-slate-400 mt-5 pt-3 border-t border-slate-800/60">
         <span>Average Sitting Duration:</span>
         <span className="font-semibold text-slate-200 font-mono">
           {dataset.avgDuration}
