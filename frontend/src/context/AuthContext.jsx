@@ -9,11 +9,12 @@ export function AuthProvider({ children }) {
   const [profile, setProfile] = useState(null);
   const [loading, setLoading] = useState(true);
 
-  // View state: 'login' | 'register' | 'dashboard'
+  // View state: 'login' | 'register' | 'dashboard' | 'insights'
   const determineInitialView = () => {
     const path = window.location.pathname.toLowerCase();
     if (path === '/register') return 'register';
     if (path === '/login') return 'login';
+    if (path === '/insights') return 'insights';
     return 'dashboard';
   };
 
@@ -67,6 +68,9 @@ export function AuthProvider({ children }) {
     } else if (target === 'dashboard' || target === '/dashboard') {
       viewName = 'dashboard';
       urlPath = '/dashboard';
+    } else if (target === 'insights' || target === '/insights') {
+      viewName = 'insights';
+      urlPath = '/insights';
     } else {
       viewName = 'login';
       urlPath = '/login';
@@ -80,9 +84,10 @@ export function AuthProvider({ children }) {
 
   // Handle browser back/forward buttons
   useEffect(() => {
-    const handlePopState = (e) => {
+    const handlePopState = () => {
       const path = window.location.pathname.toLowerCase();
       if (path === '/register') setCurrentView('register');
+      else if (path === '/insights') setCurrentView('insights');
       else if (path === '/dashboard') setCurrentView('dashboard');
       else setCurrentView('login');
     };

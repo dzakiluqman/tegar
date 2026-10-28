@@ -2,10 +2,11 @@ import React from 'react';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import AuthLayout from './components/auth/AuthLayout';
 import TelemetryDashboard from './components/dashboard/TelemetryDashboard';
+import InsightsPage from './components/insights/InsightsPage';
 import { Loader2 } from 'lucide-react';
 
 function AppContent() {
-  const { currentView, loading } = useAuth();
+  const { currentView, loading, navigateTo } = useAuth();
 
   if (loading) {
     return (
@@ -25,6 +26,17 @@ function AppContent() {
           <span>Memuat Sistem TEGAR IoT...</span>
         </div>
       </div>
+    );
+  }
+
+  // Route: /insights
+  if (currentView === 'insights') {
+    return (
+      <InsightsPage
+        onNavigateTab={(tab) => {
+          if (tab === 'Overview') navigateTo('dashboard');
+        }}
+      />
     );
   }
 

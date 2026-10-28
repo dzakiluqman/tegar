@@ -5,12 +5,15 @@ import {
   Moon,
   ChevronDown,
   LayoutGrid,
+  TrendingUp,
+  History,
   LogOut,
   RefreshCw,
   Camera,
   CameraOff,
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
+import InsightsPage from '../insights/InsightsPage';
 
 // Circular Dual-Arrow Sensor Glyph matching reference design
 function SensorGlyph({ className = 'w-4 h-4 text-[#9764E9]' }) {
@@ -474,6 +477,10 @@ export default function TelemetryDashboard() {
       : 'bg-white border-slate-200 text-slate-800 shadow-2xl',
   };
 
+  if (activeTab === 'Insights') {
+    return <InsightsPage onNavigateTab={(tab) => setActiveTab(tab)} />;
+  }
+
   return (
     <div
       className={`min-h-screen ${theme.bg} ${theme.text} font-['Poppins'] transition-colors duration-300 flex flex-col p-4 sm:p-6 lg:p-8 select-none`}
@@ -639,12 +646,38 @@ export default function TelemetryDashboard() {
         <aside
           className={`hidden lg:flex w-16 rounded-[34px] border ${theme.sidebar} backdrop-blur-md flex-col items-center justify-between py-6 self-stretch min-h-[580px] shrink-0 transition-all`}
         >
-          {/* Active Dashboard Grid Icon: Fully Rounded Circle Pill */}
-          <div
-            className="w-12 h-12 rounded-full bg-gradient-to-br from-[#28293F] to-[#9764E9] border border-purple-400/30 text-white flex items-center justify-center shadow-lg shadow-[#9764E9]/30 cursor-pointer transition-transform hover:scale-105"
-            title="Dashboard Overview"
-          >
-            <LayoutGrid className="w-5 h-5 text-white" />
+          {/* Top Nav Icons */}
+          <div className="flex flex-col items-center gap-4">
+            {/* Active Dashboard Grid Icon: Fully Rounded Circle Pill */}
+            <div
+              onClick={() => setActiveTab('Overview')}
+              className={`w-12 h-12 rounded-full cursor-pointer transition-transform hover:scale-105 flex items-center justify-center ${
+                activeTab === 'Overview'
+                  ? 'bg-gradient-to-br from-[#28293F] to-[#9764E9] border border-purple-400/30 text-white shadow-lg shadow-[#9764E9]/30'
+                  : 'text-slate-400 hover:text-white hover:bg-slate-800/40'
+              }`}
+              title="Dashboard Overview"
+            >
+              <LayoutGrid className="w-5 h-5 text-white" />
+            </div>
+
+            {/* Insights Analytics Icon */}
+            <button
+              onClick={() => setActiveTab('Insights')}
+              className="w-11 h-11 rounded-full text-slate-400 hover:text-white hover:bg-slate-800/40 flex items-center justify-center transition-all cursor-pointer"
+              title="Insights & Analytics"
+            >
+              <TrendingUp className="w-5 h-5" />
+            </button>
+
+            {/* History Icon */}
+            <button
+              onClick={() => setActiveTab('History')}
+              className="w-11 h-11 rounded-full text-slate-400 hover:text-white hover:bg-slate-800/40 flex items-center justify-center transition-all cursor-pointer"
+              title="Historical Telemetry"
+            >
+              <History className="w-5 h-5" />
+            </button>
           </div>
 
           {/* Bottom Logout Icon */}
