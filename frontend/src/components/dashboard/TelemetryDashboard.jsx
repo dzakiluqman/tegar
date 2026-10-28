@@ -6,7 +6,7 @@ import {
   ChevronDown,
   LayoutGrid,
   TrendingUp,
-  History,
+  Network,
   LogOut,
   RefreshCw,
   Camera,
@@ -19,26 +19,8 @@ import {
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import InsightsPage from '../insights/InsightsPage';
+import DevicesPage from '../devices/DevicesPage';
 
-// Circular Dual-Arrow Sensor Glyph matching reference design
-function SensorGlyph({ className = 'w-4 h-4 text-[#9764E9]' }) {
-  return (
-    <svg
-      className={className}
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="2.3"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-    >
-      <path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8" />
-      <path d="M3 3v5h5" />
-      <path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16" />
-      <path d="M21 21v-5h-5" />
-    </svg>
-  );
-}
 
 // Semicircular Gauge for Pitch (MPU-6050)
 function PitchGauge({ pitch = 6.3, isDark = true }) {
@@ -277,8 +259,8 @@ function DualSensorGraph({ isDark = true, hoveredPoint, setHoveredPoint }) {
   );
 }
 
-export default function TelemetryDashboard() {
-  const { user, profile, signOut } = useAuth();
+export default function TelemetryDashboard({ onNavigateTab }) {
+  const { user, profile, signOut, navigateTo } = useAuth();
 
   // Dark Mode / Light Mode switcher state
   const [isDark, setIsDark] = useState(() => {
@@ -288,9 +270,25 @@ export default function TelemetryDashboard() {
 
   const [logoError, setLogoError] = useState(false);
 
-  // Navigation tab state
-  const navTabs = ['Overview', 'Insights', 'History', 'Devices', 'Preferences'];
+  // Navigation tab state strictly: Overview, Insights, Devices, Preferences
+  const navTabs = ['Overview', 'Insights', 'Devices', 'Preferences'];
   const [activeTab, setActiveTab] = useState('Overview');
+
+  const handleTabClick = (tab) => {
+    setActiveTab(tab);
+    if (tab === 'Dashboard' || tab === 'Overview') {
+      if (onNavigateTab) onNavigateTab('Dashboard');
+      if (navigateTo) navigateTo('dashboard');
+    } else if (tab === 'Insights') {
+      if (onNavigateTab) onNavigateTab('Insights');
+      if (navigateTo) navigateTo('insights');
+    } else if (tab === 'Devices') {
+      if (onNavigateTab) onNavigateTab('Devices');
+      if (navigateTo) navigateTo('devices');
+    } else if (onNavigateTab) {
+      onNavigateTab(tab);
+    }
+  };
 
   // Interactive UI states
   const [isProfileOpen, setIsProfileOpen] = useState(false);
@@ -483,7 +481,11 @@ export default function TelemetryDashboard() {
   };
 
   if (activeTab === 'Insights') {
-    return <InsightsPage onNavigateTab={(tab) => setActiveTab(tab)} />;
+    return <InsightsPage onNavigateTab={(tab) => handleTabClick(tab)} />;
+  }
+
+  if (activeTab === 'Devices') {
+    return <DevicesPage onNavigateTab={(tab) => handleTabClick(tab)} />;
   }
 
   return (
@@ -517,7 +519,7 @@ export default function TelemetryDashboard() {
               return (
                 <button
                   key={tab}
-                  onClick={() => setActiveTab(tab)}
+                  onClick={() => handleTabClick(tab)}
                   className={`rounded-full px-5 py-2 text-sm font-medium transition-all duration-200 cursor-pointer whitespace-nowrap ${isActive
                       ? 'bg-gradient-to-r from-[#28293F] to-[#9764E9] text-white border border-purple-400/30 shadow-[0_2px_12px_rgba(151,100,233,0.3)]'
                       : `${theme.navInactive} border`
@@ -655,9 +657,9 @@ export default function TelemetryDashboard() {
           <div className="flex flex-col items-center gap-4">
             {/* Active Dashboard Grid Icon: Fully Rounded Circle Pill */}
             <div
-              onClick={() => setActiveTab('Overview')}
+              onClick={() => handleTabClick('Dashboard')}
               className={`w-12 h-12 rounded-full cursor-pointer transition-transform hover:scale-105 flex items-center justify-center ${
-                activeTab === 'Overview'
+                activeTab === 'Dashboard' || activeTab === 'Overview'
                   ? 'bg-gradient-to-br from-[#28293F] to-[#9764E9] border border-purple-400/30 text-white shadow-lg shadow-[#9764E9]/30'
                   : 'text-slate-400 hover:text-white hover:bg-slate-800/40'
               }`}
@@ -668,20 +670,20 @@ export default function TelemetryDashboard() {
 
             {/* Insights Analytics Icon */}
             <button
-              onClick={() => setActiveTab('Insights')}
+              onClick={() => handleTabClick('Insights')}
               className="w-11 h-11 rounded-full text-slate-400 hover:text-white hover:bg-slate-800/40 flex items-center justify-center transition-all cursor-pointer"
               title="Insights & Analytics"
             >
               <TrendingUp className="w-5 h-5" />
             </button>
 
-            {/* History Icon */}
+            {/* Devices Icon */}
             <button
-              onClick={() => setActiveTab('History')}
+              onClick={() => handleTabClick('Devices')}
               className="w-11 h-11 rounded-full text-slate-400 hover:text-white hover:bg-slate-800/40 flex items-center justify-center transition-all cursor-pointer"
-              title="Historical Telemetry"
+              title="Devices Management"
             >
-              <History className="w-5 h-5" />
+              <Network className="w-5 h-5" />
             </button>
           </div>
 

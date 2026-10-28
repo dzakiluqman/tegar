@@ -3,6 +3,7 @@ import { AuthProvider, useAuth } from './context/AuthContext';
 import AuthLayout from './components/auth/AuthLayout';
 import TelemetryDashboard from './components/dashboard/TelemetryDashboard';
 import InsightsPage from './components/insights/InsightsPage';
+import DevicesPage from './components/devices/DevicesPage';
 import { Loader2 } from 'lucide-react';
 
 function AppContent() {
@@ -29,12 +30,27 @@ function AppContent() {
     );
   }
 
+  // Route: /devices
+  if (currentView === 'devices') {
+    return (
+      <DevicesPage
+        onNavigateTab={(tab) => {
+          if (tab === 'Dashboard' || tab === 'Overview') navigateTo('dashboard');
+          else if (tab === 'Insights') navigateTo('insights');
+          else if (tab === 'Devices') navigateTo('devices');
+        }}
+      />
+    );
+  }
+
   // Route: /insights
   if (currentView === 'insights') {
     return (
       <InsightsPage
         onNavigateTab={(tab) => {
-          if (tab === 'Overview') navigateTo('dashboard');
+          if (tab === 'Dashboard' || tab === 'Overview') navigateTo('dashboard');
+          else if (tab === 'Devices') navigateTo('devices');
+          else if (tab === 'Insights') navigateTo('insights');
         }}
       />
     );
@@ -42,7 +58,14 @@ function AppContent() {
 
   // Route: /dashboard
   if (currentView === 'dashboard') {
-    return <TelemetryDashboard />;
+    return (
+      <TelemetryDashboard
+        onNavigateTab={(tab) => {
+          if (tab === 'Insights') navigateTo('insights');
+          else if (tab === 'Devices') navigateTo('devices');
+        }}
+      />
+    );
   }
 
   // Route: /login or /register

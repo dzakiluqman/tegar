@@ -9,12 +9,14 @@ export function AuthProvider({ children }) {
   const [profile, setProfile] = useState(null);
   const [loading, setLoading] = useState(true);
 
-  // View state: 'login' | 'register' | 'dashboard' | 'insights'
+  // View state: 'login' | 'register' | 'dashboard' | 'insights' | 'devices' | 'preferences'
   const determineInitialView = () => {
     const path = window.location.pathname.toLowerCase();
     if (path === '/register') return 'register';
     if (path === '/login') return 'login';
     if (path === '/insights') return 'insights';
+    if (path === '/devices') return 'devices';
+    if (path === '/preferences') return 'preferences';
     return 'dashboard';
   };
 
@@ -65,12 +67,18 @@ export function AuthProvider({ children }) {
     if (target === 'register' || target === '/register') {
       viewName = 'register';
       urlPath = '/register';
-    } else if (target === 'dashboard' || target === '/dashboard') {
+    } else if (target === 'dashboard' || target === '/dashboard' || target === 'overview' || target === '/overview') {
       viewName = 'dashboard';
       urlPath = '/dashboard';
     } else if (target === 'insights' || target === '/insights') {
       viewName = 'insights';
       urlPath = '/insights';
+    } else if (target === 'devices' || target === '/devices') {
+      viewName = 'devices';
+      urlPath = '/devices';
+    } else if (target === 'preferences' || target === '/preferences') {
+      viewName = 'preferences';
+      urlPath = '/preferences';
     } else {
       viewName = 'login';
       urlPath = '/login';
@@ -88,6 +96,8 @@ export function AuthProvider({ children }) {
       const path = window.location.pathname.toLowerCase();
       if (path === '/register') setCurrentView('register');
       else if (path === '/insights') setCurrentView('insights');
+      else if (path === '/devices') setCurrentView('devices');
+      else if (path === '/preferences') setCurrentView('preferences');
       else if (path === '/dashboard') setCurrentView('dashboard');
       else setCurrentView('login');
     };

@@ -6,7 +6,7 @@ import {
   ChevronDown,
   LayoutGrid,
   TrendingUp,
-  History,
+  Network,
   LogOut,
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
@@ -61,14 +61,20 @@ export default function InsightsPage({ onNavigateTab }) {
   const userName = profile?.full_name || user?.user_metadata?.full_name || 'Dzakii Luqman Faid';
   const userEmail = user?.email || 'dzakiluqman27@gmail.com';
 
-  // Navigation tab items
-  const navTabs = ['Overview', 'Insights', 'History', 'Devices', 'Preferences'];
+  // Navigation tab items strictly: Overview, Insights, Devices, Preferences
+  const navTabs = ['Overview', 'Insights', 'Devices', 'Preferences'];
   const activeTab = 'Insights';
 
   const handleTabClick = (tab) => {
-    if (tab === 'Overview') {
-      if (onNavigateTab) onNavigateTab('Overview');
+    if (tab === 'Dashboard' || tab === 'Overview') {
+      if (onNavigateTab) onNavigateTab('Dashboard');
       if (navigateTo) navigateTo('dashboard');
+    } else if (tab === 'Insights') {
+      if (onNavigateTab) onNavigateTab('Insights');
+      if (navigateTo) navigateTo('insights');
+    } else if (tab === 'Devices') {
+      if (onNavigateTab) onNavigateTab('Devices');
+      if (navigateTo) navigateTo('devices');
     } else if (onNavigateTab) {
       onNavigateTab(tab);
     }
@@ -273,11 +279,11 @@ export default function InsightsPage({ onNavigateTab }) {
         >
           {/* Top Nav Icons */}
           <div className="flex flex-col items-center gap-4">
-            {/* Dashboard / Overview Icon (Inactive) */}
+            {/* Dashboard Icon */}
             <button
-              onClick={() => handleTabClick('Overview')}
+              onClick={() => handleTabClick('Dashboard')}
               className="w-11 h-11 rounded-full text-slate-400 hover:text-white hover:bg-slate-800/40 flex items-center justify-center transition-all cursor-pointer"
-              title="Overview Dashboard"
+              title="Dashboard Overview"
             >
               <LayoutGrid className="w-5 h-5" />
             </button>
@@ -290,13 +296,13 @@ export default function InsightsPage({ onNavigateTab }) {
               <TrendingUp className="w-5 h-5 text-white" />
             </div>
 
-            {/* History Icon */}
+            {/* Devices Icon */}
             <button
-              onClick={() => handleTabClick('History')}
+              onClick={() => handleTabClick('Devices')}
               className="w-11 h-11 rounded-full text-slate-400 hover:text-white hover:bg-slate-800/40 flex items-center justify-center transition-all cursor-pointer"
-              title="Historical Telemetry"
+              title="Devices Management"
             >
-              <History className="w-5 h-5" />
+              <Network className="w-5 h-5" />
             </button>
           </div>
 

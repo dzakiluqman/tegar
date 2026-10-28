@@ -1,0 +1,817 @@
+import React, { useState, useEffect } from 'react';
+import {
+  Bell,
+  Sun,
+  Moon,
+  ChevronDown,
+  LayoutGrid,
+  TrendingUp,
+  LogOut,
+  Scan,
+  RefreshCw,
+  Edit2,
+  Check,
+  X,
+  Cpu,
+  Ruler,
+  Compass,
+  Video,
+  Activity,
+  CheckCircle2,
+  Network,
+} from 'lucide-react';
+import { useAuth } from '../../context/AuthContext';
+
+export default function DevicesPage({ onNavigateTab }) {
+  const { user, profile, signOut, navigateTo } = useAuth();
+
+  // Dark Mode / Light Mode state synced with localStorage & document class
+  const [isDark, setIsDark] = useState(() => {
+    const saved = localStorage.getItem('tegar_theme');
+    return saved !== 'light';
+  });
+
+  const [logoError, setLogoError] = useState(false);
+  const [isProfileOpen, setIsProfileOpen] = useState(false);
+  const [isNotificationsOpen, setIsNotificationsOpen] = useState(false);
+
+  // Scanning state
+  const [isScanning, setIsScanning] = useState(false);
+  const [feedbackToast, setFeedbackToast] = useState(null);
+
+  // Selected device ID for dynamic data binding to the right inspector panel
+  const [selectedDeviceId, setSelectedDeviceId] = useState('esp32-s3');
+
+  // Inline editing state for module names
+  const [editingId, setEditingId] = useState(null);
+  const [editingName, setEditingName] = useState('');
+
+  // Sync theme changes with DOM and localStorage
+  const toggleTheme = () => {
+    setIsDark((prev) => {
+      const next = !prev;
+      localStorage.setItem('tegar_theme', next ? 'dark' : 'light');
+      if (next) {
+        document.documentElement.classList.add('dark');
+        document.body.classList.remove('light-theme');
+      } else {
+        document.documentElement.classList.remove('dark');
+        document.body.classList.add('light-theme');
+      }
+      return next;
+    });
+  };
+
+  useEffect(() => {
+    if (isDark) {
+      document.documentElement.classList.add('dark');
+      document.body.classList.remove('light-theme');
+    } else {
+      document.documentElement.classList.remove('dark');
+      document.body.classList.add('light-theme');
+    }
+  }, [isDark]);
+
+  // Profile data fallback matching Dashboard
+  const userName = profile?.full_name || user?.user_metadata?.full_name || 'Dzakii Luqman Faid';
+  const userEmail = user?.email || 'dzakiluqman27@gmail.com';
+
+  // Navigation tab items matching design screenshot exactly
+  const navTabs = ['Overview', 'Insights', 'Devices', 'Preferences'];
+  const activeTab = 'Devices';
+
+  const handleTabClick = (tab) => {
+    if (tab === 'Overview' || tab === 'Dashboard') {
+      if (onNavigateTab) onNavigateTab('Overview');
+      if (navigateTo) navigateTo('dashboard');
+    } else if (tab === 'Insights') {
+      if (onNavigateTab) onNavigateTab('Insights');
+      if (navigateTo) navigateTo('insights');
+    } else if (tab === 'Devices') {
+      if (onNavigateTab) onNavigateTab('Devices');
+      if (navigateTo) navigateTo('devices');
+    } else if (onNavigateTab) {
+      onNavigateTab(tab);
+    }
+  };
+
+  // Connected IoT hardware modules matching reference design
+  const [devices, setDevices] = useState([
+    {
+      id: 'esp32-s3',
+      name: 'ESP32-S3-WROOM-1',
+      hardware: 'ESP32-S3-WROOM-1',
+      iconType: 'cpu',
+      connectionLink: 'USB COM3',
+      baudRate: '115200 baud (CDC Serial)',
+      lastSync: 'October 29, 2026',
+      status: 'Active',
+      specs: {
+        core: 'Tensilica Xtensa Dual-Core 32-bit LX7 @ 240MHz',
+        firmware: 'v1.0.1 - arm64-v8a',
+        hardwareId: '24:DC:C3:9B:4A:12',
+        protocol: 'USB UART / WebSocket Sync',
+      },
+      telemetry: {
+        primaryLabel: 'CPU Frequency',
+        primaryVal: 240,
+        primaryUnit: 'MHz',
+        primaryStatus: 'Optimal Clock',
+        secondaries: [
+          { label: 'Free Heap', val: '384.2', unit: 'KB' },
+          { label: 'Serial Latency', val: '12', unit: 'ms' },
+          { label: 'Core Voltage', val: '3.31', unit: 'V' },
+        ],
+        statusDesc: 'Telemetry master bridge active with zero packet drops over USB CDC serial bus.',
+      },
+    },
+    {
+      id: 'hc-sr04',
+      name: 'HC-SR04',
+      hardware: 'HC-SR04',
+      iconType: 'ruler',
+      connectionLink: 'GPIO Digital Link',
+      baudRate: 'Trig: GPIO18 / Echo: GPIO19',
+      lastSync: 'October 29, 2026',
+      status: 'Active',
+      specs: {
+        core: 'Piezoelectric Ultrasonic Transducer Array (40kHz)',
+        firmware: 'ESP-IDF v5.1 Pulse-Width HAL',
+        hardwareId: 'GPIO_PIN_18_19 (Dual Pin)',
+        protocol: 'High-Precision Time-of-Flight (ToF)',
+      },
+      telemetry: {
+        primaryLabel: 'Live Distance',
+        primaryVal: 49.5,
+        primaryUnit: 'cm',
+        primaryStatus: 'Safe Range (Optimal)',
+        secondaries: [
+          { label: 'Echo Flight', val: '2.91', unit: 'ms' },
+          { label: 'Sampling Rate', val: '20', unit: 'Hz' },
+          { label: 'Sensor Drift', val: '±0.3', unit: 'cm' },
+        ],
+        statusDesc: 'Ultrasonic baseline calibrated for ergonomic head-to-screen distance monitoring.',
+      },
+    },
+    {
+      id: 'mpu-6040',
+      name: 'MPU-6040',
+      hardware: 'MPU-6040',
+      iconType: 'compass',
+      connectionLink: 'GPIO Digital Link',
+      baudRate: 'I2C Bus @ 400kHz (Addr: 0x68)',
+      lastSync: 'October 29, 2026',
+      status: 'Active',
+      specs: {
+        core: 'InvenSense 6-Axis MotionTracking IMU (Gyro + Accel)',
+        firmware: 'DMP v6.12 Motion Driver',
+        hardwareId: 'I2C_ADDR_0x68 (SDA:21, SCL:22)',
+        protocol: 'I2C Fast Mode (400 kbps)',
+      },
+      telemetry: {
+        primaryLabel: 'Cervical Pitch',
+        primaryVal: 6.3,
+        primaryUnit: '° (degree)',
+        primaryStatus: 'Safe Posture Angle',
+        secondaries: [
+          { label: 'Lateral Roll', val: '+1.2', unit: '°' },
+          { label: 'Gyro Drift', val: '0.02', unit: '°/s' },
+          { label: 'Gravity Vector', val: '0.98', unit: 'g' },
+        ],
+        statusDesc: 'Digital Motion Processor (DMP) active with continuous zero-drift tilt compensation.',
+      },
+    },
+    {
+      id: 'ov3660',
+      name: 'OV3660',
+      hardware: 'OV3660',
+      iconType: 'video',
+      connectionLink: 'GPIO Digital Link',
+      baudRate: 'DVP 8-bit Parallel @ 20MHz',
+      lastSync: 'October 29, 2026',
+      status: 'Active',
+      specs: {
+        core: 'OmniVision 1/5" CMOS 3MP Image Sensor SoC',
+        firmware: 'ESP32-Camera HAL v2.0.4',
+        hardwareId: 'SCCB_ADDR_0x78 (Cam DVP 16-Pin)',
+        protocol: 'DMA Parallel / MJPEG 30FPS',
+      },
+      telemetry: {
+        primaryLabel: 'Stream Frame Rate',
+        primaryVal: 30.2,
+        primaryUnit: 'FPS',
+        primaryStatus: 'Fluid Video Stream',
+        secondaries: [
+          { label: 'Resolution', val: '1600×1200', unit: 'UXGA' },
+          { label: 'Pose Latency', val: '22', unit: 'ms' },
+          { label: 'Keypoints', val: '33 / 33', unit: 'Locked' },
+        ],
+        statusDesc: 'High-speed camera video stream synchronized with MediaPipe pose landmark estimation.',
+      },
+    },
+  ]);
+
+  // Subtle real-time telemetry oscillation for realistic live feel
+  const [telemetryTick, setTelemetryTick] = useState(0);
+
+  useEffect(() => {
+    const timer = setInterval(() => {
+      setTelemetryTick((prev) => prev + 1);
+    }, 1800);
+    return () => clearInterval(timer);
+  }, []);
+
+  // Currently inspected device
+  const selectedDevice =
+    devices.find((d) => d.id === selectedDeviceId) || devices[0];
+
+  // Toast feedback helper
+  const showToast = (message, type = 'success') => {
+    setFeedbackToast({ message, type });
+    setTimeout(() => {
+      setFeedbackToast(null);
+    }, 3200);
+  };
+
+  // Quick Action: Scan Devices
+  const handleScanDevices = () => {
+    if (isScanning) return;
+    setIsScanning(true);
+    showToast('Memindai bus serial USB & tautan hardware GPIO...', 'info');
+
+    setTimeout(() => {
+      setIsScanning(false);
+      const nowStr = new Date().toLocaleDateString('en-US', {
+        month: 'long',
+        day: 'numeric',
+        year: 'numeric',
+      });
+      setDevices((prev) => prev.map((d) => ({ ...d, lastSync: nowStr })));
+      showToast('Pemindaian bus selesai: 4 modul hardware aktif & terverifikasi');
+    }, 1200);
+  };
+
+  // Inline editing actions
+  const handleStartEdit = (e, device) => {
+    e.stopPropagation();
+    setEditingId(device.id);
+    setEditingName(device.name);
+  };
+
+  const handleSaveEdit = (e, id) => {
+    e.stopPropagation();
+    if (!editingName.trim()) return;
+    setDevices((prev) =>
+      prev.map((dev) =>
+        dev.id === id ? { ...dev, name: editingName.trim() } : dev
+      )
+    );
+    showToast('Nama perangkat berhasil diperbarui');
+    setEditingId(null);
+    setEditingName('');
+  };
+
+  const handleCancelEdit = (e) => {
+    e.stopPropagation();
+    setEditingId(null);
+    setEditingName('');
+  };
+
+  // Helper to render icon for device cards
+  const renderDeviceIcon = (type, className = 'w-4 h-4 text-[#9764E9]') => {
+    switch (type) {
+      case 'ruler':
+        return <Ruler className={className} />;
+      case 'compass':
+        return <Compass className={className} />;
+      case 'video':
+        return <Video className={className} />;
+      default:
+        return <Cpu className={className} />;
+    }
+  };
+
+  // Theming classes synchronized pixel-for-pixel with Dashboard & Insights
+  const theme = {
+    bg: isDark ? 'bg-[#090d16]' : 'bg-[#f4f6fa]',
+    text: isDark ? 'text-white' : 'text-slate-900',
+    card: isDark
+      ? 'bg-[#13141f]/95 border-[#232438]/90 text-white shadow-xl shadow-black/30'
+      : 'bg-white/95 border-slate-200/90 text-slate-800 shadow-xl shadow-slate-200/50',
+    innerFeed: isDark ? 'bg-[#090a10] border-[#1c1d2e]' : 'bg-[#090a10] border-slate-700',
+    sidebar: isDark
+      ? 'bg-[#13141f]/95 border-[#232438]/90'
+      : 'bg-white/95 border-slate-200/90 shadow-md',
+    navInactive: isDark
+      ? 'border-[#232438] bg-[#13141f]/80 text-slate-300 hover:text-white hover:bg-slate-800/60'
+      : 'border-slate-200 bg-white/90 text-slate-600 hover:text-slate-900 shadow-sm',
+    badge: isDark
+      ? 'border-slate-800 bg-slate-900/60 text-slate-400'
+      : 'border-slate-200 bg-slate-100 text-slate-600',
+    muted: isDark ? 'text-slate-400' : 'text-slate-500',
+    dropdown: isDark
+      ? 'bg-[#161726] border-[#28293F] text-slate-200 shadow-2xl'
+      : 'bg-white border-slate-200 text-slate-800 shadow-2xl',
+  };
+
+  // Calculate live oscillation for selected device primary metric
+  let primaryDisplayVal = selectedDevice.telemetry.primaryVal;
+  if (selectedDevice.id === 'hc-sr04') {
+    const osc = ((telemetryTick % 4) * 0.1 - 0.2);
+    primaryDisplayVal = (49.5 + osc).toFixed(1);
+  } else if (selectedDevice.id === 'mpu-6040') {
+    const osc = ((telemetryTick % 3) * 0.1 - 0.1);
+    primaryDisplayVal = (6.3 + osc).toFixed(1);
+  } else if (selectedDevice.id === 'ov3660') {
+    const osc = ((telemetryTick % 2) * 0.2 - 0.1);
+    primaryDisplayVal = (30.2 + osc).toFixed(1);
+  }
+
+  return (
+    <div
+      className={`min-h-screen ${theme.bg} ${theme.text} font-['Poppins'] transition-colors duration-300 flex flex-col p-4 sm:p-6 lg:p-8 select-none relative`}
+    >
+      {/* Toast Feedback Notification */}
+      {feedbackToast && (
+        <div className="fixed top-5 right-5 z-50 animate-in fade-in slide-in-from-top-3 duration-200 pointer-events-none">
+          <div
+            className={`flex items-center gap-2.5 px-4 py-3 rounded-2xl border text-sm font-medium shadow-2xl backdrop-blur-md ${
+              feedbackToast.type === 'info'
+                ? 'bg-[#1a1b2e]/95 border-purple-500/40 text-purple-200'
+                : 'bg-[#0d2218]/95 border-emerald-500/40 text-emerald-300'
+            }`}
+          >
+            {feedbackToast.type === 'info' ? (
+              <RefreshCw className="w-4 h-4 text-purple-400 animate-spin shrink-0" />
+            ) : (
+              <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
+            )}
+            <span>{feedbackToast.message}</span>
+          </div>
+        </div>
+      )}
+
+      {/* =========================================
+          TOP HEADER BAR
+      ========================================== */}
+      <header className="w-full flex flex-col md:flex-row items-center justify-between gap-4 mb-8">
+        {/* Left: Brand Logo + Pill Tabs */}
+        <div className="flex items-center gap-4 sm:gap-6 flex-wrap w-full md:w-auto">
+          {/* TEGAR Logo with Gradient Background */}
+          <div className="w-11 h-11 rounded-full overflow-hidden flex items-center justify-center bg-gradient-to-br from-[#28293F] to-[#9764E9] shadow-md shadow-[#9764E9]/20 shrink-0 border border-purple-400/20">
+            {!logoError ? (
+              <img
+                src="/assets/logo tegar background gradient.png"
+                alt="TEGAR Logo"
+                className="w-full h-full object-cover"
+                onError={() => setLogoError(true)}
+              />
+            ) : (
+              <span className="font-bold text-white text-base">T</span>
+            )}
+          </div>
+
+          {/* Navigation Pill Tabs: Overview, Insights, Devices, Preferences */}
+          <nav className="flex items-center gap-2.5 p-0.5">
+            {navTabs.map((tab) => {
+              const isActive = activeTab === tab;
+              return (
+                <button
+                  key={tab}
+                  onClick={() => handleTabClick(tab)}
+                  className={`rounded-full px-5 py-2 text-sm font-medium transition-all duration-200 cursor-pointer whitespace-nowrap ${
+                    isActive
+                      ? 'bg-gradient-to-r from-[#28293F] to-[#9764E9] text-white border border-purple-400/30 shadow-[0_2px_12px_rgba(151,100,233,0.3)]'
+                      : `${theme.navInactive} border`
+                  }`}
+                >
+                  {tab}
+                </button>
+              );
+            })}
+          </nav>
+        </div>
+
+        {/* Right Action Cluster strictly synchronized with Dashboard & Insights */}
+        <div className="flex items-center gap-3 sm:gap-4 ml-auto relative">
+          {/* Notification Bell with red unread dot */}
+          <div className="relative">
+            <button
+              onClick={() => {
+                setIsNotificationsOpen(!isNotificationsOpen);
+                setIsProfileOpen(false);
+              }}
+              className={`w-10 h-10 rounded-full border flex items-center justify-center transition-all cursor-pointer relative ${theme.navInactive}`}
+              title="Notifikasi"
+            >
+              <Bell className="w-4 h-4" />
+              <span className="absolute top-2.5 right-2.5 w-2 h-2 rounded-full bg-red-500 ring-2 ring-[#0c0d14]" />
+            </button>
+
+            {/* Notifications Dropdown */}
+            {isNotificationsOpen && (
+              <div
+                className={`absolute right-0 mt-2 w-72 rounded-2xl border p-3 z-50 animate-in fade-in slide-in-from-top-2 duration-150 ${theme.dropdown}`}
+              >
+                <div className="flex items-center justify-between pb-2 border-b border-slate-800/40 mb-2">
+                  <span className="text-xs font-semibold">Notifikasi Sistem</span>
+                  <span className="text-[10px] text-slate-400">2 Baru</span>
+                </div>
+                <div className="space-y-2 text-xs">
+                  <div className="p-2 rounded-xl bg-[#9764E9]/10 border border-[#9764E9]/30 text-purple-300">
+                    <p className="font-medium text-[11px]">Hardware Linked</p>
+                    <p className="text-[10px] text-slate-400 mt-0.5">ESP32-S3 Serial Master Active (COM3)</p>
+                  </div>
+                  <div className="p-2 rounded-xl bg-emerald-500/10 border border-emerald-500/30 text-emerald-300">
+                    <p className="font-medium text-[11px]">Sensors Synchronized</p>
+                    <p className="text-[10px] text-slate-400 mt-0.5">HC-SR04, MPU-6040 & OV3660 OK</p>
+                  </div>
+                </div>
+              </div>
+            )}
+          </div>
+
+          {/* Dark Mode / Light Mode Switcher Slider Toggle */}
+          <div
+            onClick={toggleTheme}
+            className={`w-[72px] h-10 rounded-full border flex items-center p-1 cursor-pointer transition-all duration-300 relative select-none ${
+              isDark ? 'border-[#232438] bg-[#13141f]' : 'border-slate-200 bg-slate-100 shadow-inner'
+            }`}
+            title={isDark ? 'Beralih ke Light Mode' : 'Beralih ke Dark Mode'}
+          >
+            {/* Sliding Pill */}
+            <div
+              className={`w-8 h-8 rounded-full bg-gradient-to-r from-[#28293F] to-[#9764E9] flex items-center justify-center text-white shadow-md transform transition-transform duration-300 ease-out ${
+                isDark ? 'translate-x-0' : 'translate-x-[32px]'
+              }`}
+            >
+              {isDark ? (
+                <Moon className="w-4 h-4 text-purple-200" />
+              ) : (
+                <Sun className="w-4 h-4 text-amber-300" />
+              )}
+            </div>
+
+            {/* Inactive Side Icons */}
+            <div className="absolute inset-0 flex items-center justify-between px-2.5 pointer-events-none">
+              <Moon
+                className={`w-3.5 h-3.5 transition-opacity ${
+                  isDark ? 'opacity-0' : 'opacity-40 text-slate-600'
+                }`}
+              />
+              <Sun
+                className={`w-3.5 h-3.5 transition-opacity ${
+                  isDark ? 'opacity-40 text-slate-400' : 'opacity-0'
+                }`}
+              />
+            </div>
+          </div>
+
+          {/* User Profile Dropdown Pill matching Dashboard & Insights */}
+          <div className="relative">
+            <div
+              onClick={() => {
+                setIsProfileOpen(!isProfileOpen);
+                setIsNotificationsOpen(false);
+              }}
+              className={`rounded-full border flex items-center gap-2.5 py-1.5 pl-1.5 pr-3.5 cursor-pointer transition-all duration-200 ${theme.navInactive}`}
+            >
+              <div className="w-7 h-7 rounded-full bg-gradient-to-br from-[#7c3aed] to-[#9764E9] text-white font-semibold text-xs flex items-center justify-center shadow-sm">
+                D
+              </div>
+              <div className="flex flex-col text-left leading-tight">
+                <span className="text-xs font-semibold">{userName}</span>
+                <span className={`text-[10px] ${theme.muted} font-normal`}>{userEmail}</span>
+              </div>
+              <ChevronDown className="w-3.5 h-3.5 text-slate-400 ml-1" />
+            </div>
+
+            {/* User Dropdown Menu */}
+            {isProfileOpen && (
+              <div
+                className={`absolute right-0 mt-2 w-56 rounded-2xl border p-2 z-50 animate-in fade-in slide-in-from-top-2 duration-150 ${theme.dropdown}`}
+              >
+                <div className="px-3 py-2 border-b border-slate-800/40 mb-1">
+                  <p className="text-xs font-semibold">{userName}</p>
+                  <p className="text-[10px] text-slate-400">{userEmail}</p>
+                </div>
+                <button
+                  onClick={signOut}
+                  className="w-full flex items-center gap-2 px-3 py-2 text-xs text-rose-400 hover:bg-rose-500/10 rounded-xl transition-colors cursor-pointer text-left"
+                >
+                  <LogOut className="w-3.5 h-3.5" />
+                  <span>Logout</span>
+                </button>
+              </div>
+            )}
+          </div>
+        </div>
+      </header>
+
+      {/* =========================================
+          MAIN LAYOUT: LEFT SIDEBAR + BENTO GRID
+      ========================================== */}
+      <div className="w-full flex flex-col lg:flex-row gap-6 items-start">
+        {/* Left Vertical Pill Sidebar */}
+        <aside
+          className={`hidden lg:flex w-16 rounded-[34px] border ${theme.sidebar} backdrop-blur-md flex-col items-center justify-between py-6 self-stretch min-h-[580px] shrink-0 transition-all`}
+        >
+          {/* Top Nav Icons */}
+          <div className="flex flex-col items-center gap-4">
+            {/* Dashboard / Overview Icon */}
+            <button
+              onClick={() => handleTabClick('Overview')}
+              className="w-11 h-11 rounded-full text-slate-400 hover:text-white hover:bg-slate-800/40 flex items-center justify-center transition-all cursor-pointer"
+              title="Overview Dashboard"
+            >
+              <LayoutGrid className="w-5 h-5" />
+            </button>
+
+            {/* Insights Analytics Icon */}
+            <button
+              onClick={() => handleTabClick('Insights')}
+              className="w-11 h-11 rounded-full text-slate-400 hover:text-white hover:bg-slate-800/40 flex items-center justify-center transition-all cursor-pointer"
+              title="Insights & Analytics"
+            >
+              <TrendingUp className="w-5 h-5" />
+            </button>
+
+            {/* Devices Icon: Active Gradient Pill matching screenshot */}
+            <div
+              className="w-12 h-12 rounded-full bg-gradient-to-br from-[#28293F] to-[#9764E9] border border-purple-400/30 text-white flex items-center justify-center shadow-lg shadow-[#9764E9]/30 cursor-pointer transition-transform hover:scale-105"
+              title="Devices Management"
+            >
+              <Network className="w-5 h-5 text-white" />
+            </div>
+          </div>
+
+          {/* Bottom Logout Icon */}
+          <button
+            onClick={signOut}
+            title="Logout dari Akun"
+            className="p-2.5 rounded-full text-slate-400 hover:text-rose-400 hover:bg-rose-500/10 transition-colors cursor-pointer"
+          >
+            <LogOut className="w-5 h-5" />
+          </button>
+        </aside>
+
+        {/* Main Content Area */}
+        <div className="flex-1 w-full flex flex-col gap-6">
+          {/* Page Header Section */}
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-1">
+            <div>
+              <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-white">
+                Devices
+              </h1>
+              <p className={`text-xs sm:text-sm ${theme.muted} mt-1`}>
+                Manage your connected IoT hardware modules.
+              </p>
+            </div>
+
+            {/* Action Button: [ Scan Devices ] - Fully rounded pill-shaped */}
+            <button
+              onClick={handleScanDevices}
+              disabled={isScanning}
+              className="px-5 py-2.5 rounded-full text-xs sm:text-sm font-medium transition-all duration-200 cursor-pointer flex items-center gap-2 bg-gradient-to-r from-[#28293F] to-[#9764E9] text-white shadow-lg shadow-[#9764E9]/25 hover:shadow-[#9764E9]/40 hover:scale-[1.02] active:scale-[0.98] border border-purple-400/30 self-start sm:self-auto shrink-0 disabled:opacity-70 disabled:cursor-not-allowed"
+            >
+              <Scan className={`w-4 h-4 ${isScanning ? 'animate-spin' : ''}`} />
+              <span>{isScanning ? 'Scanning Bus...' : 'Scan Devices'}</span>
+            </button>
+          </div>
+
+          {/* Bento-Grid 2-Column Architecture */}
+          <div className="w-full grid grid-cols-1 lg:grid-cols-12 gap-6 items-stretch">
+            {/* ====================================================
+                LEFT COLUMN (7 cols): Dynamic Device & Module List
+            ==================================================== */}
+            <div className="lg:col-span-7 xl:col-span-7 flex flex-col gap-4">
+              {devices.map((device) => {
+                const isSelected = selectedDeviceId === device.id;
+                const isEditing = editingId === device.id;
+
+                return (
+                  <div
+                    key={device.id}
+                    onClick={() => setSelectedDeviceId(device.id)}
+                    className={`rounded-3xl p-5 sm:p-6 border backdrop-blur-md transition-all duration-200 cursor-pointer relative ${
+                      isSelected
+                        ? 'bg-[#151627]/98 border-purple-500/60 shadow-xl shadow-purple-950/20 ring-1 ring-purple-500/20'
+                        : `${theme.card} hover:border-slate-700/80 hover:bg-[#151624]/80`
+                    }`}
+                  >
+                    {/* Header Row: Icon + Module Name + Edit + Minimalist Active Badge */}
+                    <div className="flex items-center justify-between mb-4">
+                      <div className="flex items-center gap-2.5">
+                        <div className="flex items-center justify-center shrink-0">
+                          {renderDeviceIcon(
+                            device.iconType,
+                            isSelected
+                              ? 'w-4 h-4 text-[#a855f7]'
+                              : 'w-4 h-4 text-[#9764E9]'
+                          )}
+                        </div>
+
+                        {isEditing ? (
+                          <div
+                            className="flex items-center gap-1.5"
+                            onClick={(e) => e.stopPropagation()}
+                          >
+                            <input
+                              type="text"
+                              value={editingName}
+                              onChange={(e) => setEditingName(e.target.value)}
+                              className="text-sm font-semibold rounded-xl bg-slate-900 border border-purple-500/50 px-2.5 py-0.5 text-white focus:outline-none focus:ring-1 focus:ring-purple-400"
+                              autoFocus
+                            />
+                            <button
+                              onClick={(e) => handleSaveEdit(e, device.id)}
+                              className="p-1 rounded-lg bg-emerald-500/20 text-emerald-400 hover:bg-emerald-500/30"
+                              title="Simpan"
+                            >
+                              <Check className="w-3.5 h-3.5" />
+                            </button>
+                            <button
+                              onClick={(e) => handleCancelEdit(e)}
+                              className="p-1 rounded-lg bg-slate-800 text-slate-400 hover:bg-slate-700"
+                              title="Batal"
+                            >
+                              <X className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+                        ) : (
+                          <div className="flex items-center gap-2">
+                            <span className="font-semibold text-sm sm:text-base tracking-tight text-white">
+                              {device.name}
+                            </span>
+                            <button
+                              onClick={(e) => handleStartEdit(e, device)}
+                              className="text-slate-400 hover:text-white transition-colors cursor-pointer p-0.5"
+                              title="Edit Module Name"
+                            >
+                              <Edit2 className="w-3 h-3 text-slate-400" />
+                            </button>
+                          </div>
+                        )}
+                      </div>
+
+                      {/* Clean Minimalist Status Indicator matching application style */}
+                      <span className="flex items-center gap-1.5 text-xs font-medium text-emerald-400">
+                        <span className="w-2 h-2 rounded-full bg-emerald-400" />
+                        Active
+                      </span>
+                    </div>
+
+                    {/* 3-Column Specifications Row */}
+                    <div className="grid grid-cols-3 gap-2 text-xs">
+                      {/* Col 1: Hardware */}
+                      <div>
+                        <p className="text-[11px] text-slate-400 font-normal">Hardware</p>
+                        <p className="text-xs text-slate-300 font-mono mt-1 truncate">
+                          {device.hardware}
+                        </p>
+                      </div>
+
+                      {/* Col 2: Connection Link */}
+                      <div>
+                        <p className="text-[11px] text-slate-400 font-normal">Connection Link</p>
+                        <div className="flex items-center gap-1.5 text-xs text-slate-300 font-mono mt-1">
+                          {/* Mini Green Link Capsule */}
+                          <span className="w-4 h-2 rounded-full border border-emerald-400 flex items-center justify-center shrink-0">
+                            <span className="w-1.5 h-0.5 rounded-full bg-emerald-400" />
+                          </span>
+                          <span className="truncate">{device.connectionLink}</span>
+                        </div>
+                      </div>
+
+                      {/* Col 3: Last Sync */}
+                      <div>
+                        <p className="text-[11px] text-slate-400 font-normal">Last Sync</p>
+                        <p className="text-xs text-slate-300 font-mono mt-1 truncate">
+                          {device.lastSync}
+                        </p>
+                      </div>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+
+            {/* ====================================================
+                RIGHT COLUMN (5 cols): Streamlined Device Inspector
+            ==================================================== */}
+            <div className="lg:col-span-5 xl:col-span-5 flex flex-col h-full">
+              <div
+                className={`rounded-3xl p-6 border ${theme.card} backdrop-blur-md flex flex-col justify-between h-full transition-all duration-300`}
+              >
+                {/* 1. Header: Selected Device Name, Interface Port & Clean Status */}
+                <div>
+                  <div className="flex items-center justify-between pb-4 border-b border-slate-800/40">
+                    <div className="flex items-center gap-3">
+                      <div className="w-10 h-10 rounded-2xl bg-purple-950/40 border border-purple-700/50 flex items-center justify-center text-[#9764E9] shrink-0">
+                        {renderDeviceIcon(selectedDevice.iconType, 'w-5 h-5 text-[#9764E9]')}
+                      </div>
+                      <div>
+                        <h2 className="font-semibold text-base sm:text-lg tracking-tight text-white leading-tight">
+                          {selectedDevice.name}
+                        </h2>
+                        <p className="text-[11px] font-mono text-slate-400 mt-0.5">
+                          Interface: {selectedDevice.baudRate}
+                        </p>
+                      </div>
+                    </div>
+
+                    <span className="flex items-center gap-1.5 text-xs font-medium text-emerald-400 shrink-0">
+                      <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
+                      Active
+                    </span>
+                  </div>
+
+                  {/* 2. Streamlined Hardware Specifications */}
+                  <div className="mt-5">
+                    <h3 className="text-xs font-mono uppercase tracking-wider text-slate-400 mb-3">
+                      Hardware Specifications
+                    </h3>
+
+                    <div className={`rounded-2xl p-4 border ${theme.innerFeed} space-y-2.5 text-xs font-mono`}>
+                      <div className="flex items-center justify-between">
+                        <span className="text-slate-400">Hardware Core</span>
+                        <span className="text-slate-200 text-right font-medium truncate max-w-[220px]">
+                          {selectedDevice.specs.core}
+                        </span>
+                      </div>
+                      <div className="flex items-center justify-between pt-2 border-t border-slate-800/40">
+                        <span className="text-slate-400">Firmware / Driver</span>
+                        <span className="text-emerald-400 text-right font-medium">
+                          {selectedDevice.specs.firmware}
+                        </span>
+                      </div>
+                      <div className="flex items-center justify-between pt-2 border-t border-slate-800/40">
+                        <span className="text-slate-400">MAC / Hardware ID</span>
+                        <span className="text-slate-300 text-right">
+                          {selectedDevice.specs.hardwareId}
+                        </span>
+                      </div>
+                      <div className="flex items-center justify-between pt-2 border-t border-slate-800/40">
+                        <span className="text-slate-400">Communication Protocol</span>
+                        <span className="text-slate-300 text-right">
+                          {selectedDevice.specs.protocol}
+                        </span>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+
+                {/* 3. Streamlined Live Diagnostics & Telemetry Readout */}
+                <div className="mt-5 flex-1 flex flex-col justify-end">
+                  <div className="flex items-center justify-between mb-3">
+                    <h3 className="text-xs font-mono uppercase tracking-wider text-slate-400">
+                      Live Diagnostics & Telemetry
+                    </h3>
+                    <span className="flex items-center gap-1.5 text-[11px] font-mono text-emerald-400">
+                      <Activity className="w-3.5 h-3.5 text-emerald-400 animate-pulse" />
+                      Streaming 50Hz
+                    </span>
+                  </div>
+
+                  <div className={`rounded-2xl p-5 border ${theme.innerFeed}`}>
+                    {/* Primary Large Metric matching Bento-Grid style */}
+                    <div className="flex items-baseline justify-between mb-4">
+                      <div className="flex items-baseline">
+                        <span className="text-4xl sm:text-5xl font-light tracking-tight text-white">
+                          {primaryDisplayVal}
+                        </span>
+                        <span className="text-base sm:text-lg font-light ml-2 text-slate-400">
+                          {selectedDevice.telemetry.primaryUnit}
+                        </span>
+                      </div>
+                      <span className="text-xs font-mono text-emerald-400 bg-emerald-950/40 border border-emerald-800/30 px-2.5 py-0.5 rounded-full">
+                        ● {selectedDevice.telemetry.primaryStatus}
+                      </span>
+                    </div>
+
+                    {/* Secondary Metrics Row */}
+                    <div className="grid grid-cols-3 gap-2 pt-3 border-t border-slate-800/40 text-xs font-mono">
+                      {selectedDevice.telemetry.secondaries.map((sec, idx) => (
+                        <div key={idx}>
+                          <p className="text-[10px] text-slate-500 uppercase">{sec.label}</p>
+                          <p className="text-xs font-medium text-slate-200 mt-0.5">
+                            {sec.val} <span className="text-[10px] text-slate-400">{sec.unit}</span>
+                          </p>
+                        </div>
+                      ))}
+                    </div>
+
+                    {/* Brief Status Note */}
+                    <p className="text-[11px] text-slate-400 font-mono mt-4 pt-2.5 border-t border-slate-800/40 leading-relaxed">
+                      {selectedDevice.telemetry.statusDesc}
+                    </p>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
