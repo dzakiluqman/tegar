@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import SensorGlyph from './SensorGlyph';
+import { Clock } from 'lucide-react';
 
 const fatigueTelemetryData = {
   today: [
@@ -66,7 +66,7 @@ export default function PeakFatigueCard({ timeFilter = 'today', isDark = true })
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-5">
         <div className="flex items-start gap-2.5">
           <div className="mt-0.5">
-            <SensorGlyph className="w-4 h-4 text-[#9764E9]" />
+            <Clock className="w-4 h-4 text-[#9764E9]" />
           </div>
           <div>
             <h2 className="font-semibold text-base sm:text-lg tracking-tight leading-snug">

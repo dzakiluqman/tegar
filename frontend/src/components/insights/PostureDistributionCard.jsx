@@ -1,5 +1,5 @@
 import React from 'react';
-import SensorGlyph from './SensorGlyph';
+import { BarChart3 } from 'lucide-react';
 
 const distributionData = {
   today: {
@@ -60,7 +60,7 @@ export default function PostureDistributionCard({ timeFilter = 'today', isDark =
       {/* Header */}
       <div className="flex items-center justify-between mb-4">
         <div className="flex items-center gap-2.5">
-          <SensorGlyph className="w-4 h-4 text-[#9764E9]" />
+          <BarChart3 className="w-4 h-4 text-[#9764E9]" />
           <h2 className="font-semibold text-base sm:text-lg tracking-tight leading-snug">
             Posture Distribution
           </h2>

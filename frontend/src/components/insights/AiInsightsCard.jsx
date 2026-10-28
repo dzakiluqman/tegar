@@ -1,6 +1,5 @@
 import React, { useState } from 'react';
-import { Target, Clock, ShieldCheck, Check } from 'lucide-react';
-import SensorGlyph from './SensorGlyph';
+import { Target, Clock, ShieldCheck, Check, Sparkles } from 'lucide-react';
 
 const insightsByFilter = {
   today: [
@@ -124,7 +123,7 @@ export default function AiInsightsCard({ timeFilter = 'today', isDark = true }) 
       {/* Header Area - Clean, focused without badges */}
       <div className="flex items-center justify-between mb-4">
         <div className="flex items-center gap-2.5">
-          <SensorGlyph className="w-4 h-4 text-[#9764E9]" />
+          <Sparkles className="w-4 h-4 text-[#9764E9]" />
           <h2 className="font-semibold text-base sm:text-lg tracking-tight leading-snug">
             AI Actionable Insights
           </h2>

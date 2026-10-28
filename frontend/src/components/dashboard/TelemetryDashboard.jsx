@@ -11,6 +11,11 @@ import {
   RefreshCw,
   Camera,
   CameraOff,
+  Ruler,
+  Compass,
+  Video,
+  LineChart,
+  FileText,
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import InsightsPage from '../insights/InsightsPage';
@@ -725,7 +730,7 @@ export default function TelemetryDashboard() {
                 {/* Card Header */}
                 <div className="flex items-center justify-between">
                   <div className="flex items-center gap-2">
-                    <SensorGlyph className="w-4 h-4 text-[#9764E9]" />
+                    <Ruler className="w-4 h-4 text-[#9764E9]" />
                     <span className="font-medium text-sm sm:text-base">Distance</span>
                   </div>
                   <span
@@ -790,7 +795,7 @@ export default function TelemetryDashboard() {
                 {/* Card Header */}
                 <div className="flex items-center justify-between">
                   <div className="flex items-center gap-2">
-                    <SensorGlyph className="w-4 h-4 text-[#9764E9]" />
+                    <Compass className="w-4 h-4 text-[#9764E9]" />
                     <span className="font-medium text-sm sm:text-base">Pitch</span>
                   </div>
                   <span
@@ -838,7 +843,7 @@ export default function TelemetryDashboard() {
               {/* Header */}
               <div className="flex items-center justify-between">
                 <div className="flex items-center gap-2">
-                  <SensorGlyph className="w-4 h-4 text-[#9764E9]" />
+                  <Video className="w-4 h-4 text-[#9764E9]" />
                   <span className="font-medium text-sm sm:text-base">
                     AI MediaPipe Pose Stream
                   </span>
@@ -909,7 +914,7 @@ export default function TelemetryDashboard() {
               {/* Header */}
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 mb-4">
                 <div className="flex items-center gap-2">
-                  <SensorGlyph className="w-4 h-4 text-[#9764E9]" />
+                  <LineChart className="w-4 h-4 text-[#9764E9]" />
                   <span className="font-medium text-sm sm:text-base">
                     Real-Time Graph (Dual Sensor)
                   </span>
@@ -956,7 +961,7 @@ export default function TelemetryDashboard() {
               {/* Header */}
               <div className="flex items-center justify-between mb-3">
                 <div className="flex items-center gap-2">
-                  <SensorGlyph className="w-4 h-4 text-[#9764E9]" />
+                  <FileText className="w-4 h-4 text-[#9764E9]" />
                   <span className="font-medium text-sm sm:text-base">Logs</span>
                 </div>
                 <span

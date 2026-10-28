@@ -1,5 +1,5 @@
 import React from 'react';
-import SensorGlyph from './SensorGlyph';
+import { ShieldCheck } from 'lucide-react';
 
 const complianceDataByFilter = {
   today: {
@@ -50,7 +50,7 @@ export default function ComplianceRateCard({ timeFilter = 'today', isDark = true
       {/* Header */}
       <div className="flex items-center justify-between mb-4">
         <div className="flex items-center gap-2.5">
-          <SensorGlyph className="w-4 h-4 text-[#9764E9]" />
+          <ShieldCheck className="w-4 h-4 text-[#9764E9]" />
           <h2 className="font-semibold text-base sm:text-lg tracking-tight leading-snug">
             Compliance Rate
           </h2>
