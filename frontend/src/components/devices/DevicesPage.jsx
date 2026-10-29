@@ -81,7 +81,7 @@ export default function DevicesPage({ onNavigateTab }) {
   const userName = profile?.full_name || user?.user_metadata?.full_name || 'Dzakii Luqman Faid';
   const userEmail = user?.email || 'dzakiluqman27@gmail.com';
 
-  // Navigation tab items matching design strictly
+  // Navigation tab items strictly: Overview, Insights, Devices, Preferences
   const navTabs = ['Overview', 'Insights', 'Devices', 'Preferences'];
   const activeTab = 'Devices';
 
@@ -100,7 +100,7 @@ export default function DevicesPage({ onNavigateTab }) {
     }
   };
 
-  // Connected IoT hardware modules with comprehensive specs & telemetry
+  // Connected IoT hardware modules with telemetry data
   const [devices, setDevices] = useState([
     {
       id: 'esp32-s3',
@@ -333,12 +333,14 @@ export default function DevicesPage({ onNavigateTab }) {
     bg: isDark ? 'bg-[#090d16]' : 'bg-[#f4f6fa]',
     text: isDark ? 'text-white' : 'text-slate-900',
     card: isDark
-      ? 'bg-slate-900/60 border-slate-800/80 text-white shadow-xl shadow-black/30'
-      : 'bg-white/95 border-slate-200/90 text-slate-800 shadow-xl shadow-slate-200/50',
-    innerFeed: isDark ? 'bg-[#090b12] border-slate-800/80' : 'bg-slate-100/90 border-slate-200',
+      ? 'backdrop-blur-md bg-slate-900/60 border border-slate-800/80 text-white shadow-xl shadow-black/30'
+      : 'backdrop-blur-md bg-white/95 border border-slate-200/90 text-slate-800 shadow-xl shadow-slate-200/50',
+    innerFeed: isDark
+      ? 'border border-slate-800/80 bg-slate-950/60'
+      : 'border border-slate-200 bg-slate-100/90',
     sidebar: isDark
-      ? 'bg-slate-900/60 border-slate-800/80'
-      : 'bg-white/95 border-slate-200/90 shadow-md',
+      ? 'backdrop-blur-md bg-slate-900/60 border border-slate-800/80'
+      : 'backdrop-blur-md bg-white/95 border border-slate-200/90 shadow-md',
     navInactive: isDark
       ? 'border-[#232438] bg-[#13141f]/80 text-slate-300 hover:text-white hover:bg-slate-800/60'
       : 'border-slate-200 bg-white/90 text-slate-600 hover:text-slate-900 shadow-sm',
@@ -363,7 +365,6 @@ export default function DevicesPage({ onNavigateTab }) {
 
   // Generate dynamic SVG sparkline coordinates for the lower diagnostic container
   const waveformPoints = selectedDevice.telemetry.waveform.map((val, idx) => {
-    // apply slight tick variation for subtle life
     const tickShift = idx === selectedDevice.telemetry.waveform.length - 1 ? (telemetryTick % 2) * 0.1 : 0;
     return val + tickShift;
   });
@@ -578,7 +579,7 @@ export default function DevicesPage({ onNavigateTab }) {
       <div className="w-full flex flex-col lg:flex-row gap-6 items-start">
         {/* Left Vertical Pill Sidebar */}
         <aside
-          className={`hidden lg:flex w-16 rounded-[34px] border ${theme.sidebar} backdrop-blur-md flex-col items-center justify-between py-6 self-stretch min-h-[580px] shrink-0 transition-all`}
+          className={`hidden lg:flex w-16 rounded-[34px] ${theme.sidebar} flex-col items-center justify-between py-6 self-stretch min-h-[580px] shrink-0 transition-all`}
         >
           {/* Top Nav Icons */}
           <div className="flex flex-col items-center gap-4">
@@ -622,7 +623,7 @@ export default function DevicesPage({ onNavigateTab }) {
         {/* Main Content Area */}
         <div className="flex-1 w-full flex flex-col gap-6">
           {/* Page Header Section */}
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-1">
+          <div className="w-full flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-1">
             <div>
               <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-white">
                 Devices
@@ -643,12 +644,12 @@ export default function DevicesPage({ onNavigateTab }) {
             </button>
           </div>
 
-          {/* Bento-Grid 2-Column Architecture */}
+          {/* Bento-Grid 2-Column Architecture: Harmoniously Anchored & Balanced */}
           <div className="w-full grid grid-cols-1 lg:grid-cols-12 gap-6 items-stretch">
             {/* ====================================================
                 LEFT COLUMN (7 cols): Clean Minimalist Device List
             ==================================================== */}
-            <div className="lg:col-span-7 xl:col-span-7 flex flex-col gap-4">
+            <div className="lg:col-span-7 flex flex-col gap-3.5 sm:gap-4 h-full">
               {devices.map((device) => {
                 const isSelected = selectedDeviceId === device.id;
                 const isEditing = editingId === device.id;
@@ -657,14 +658,14 @@ export default function DevicesPage({ onNavigateTab }) {
                   <div
                     key={device.id}
                     onClick={() => setSelectedDeviceId(device.id)}
-                    className={`rounded-3xl p-5 sm:p-6 border backdrop-blur-md transition-all duration-200 cursor-pointer relative ${
+                    className={`rounded-3xl p-5 sm:p-6 transition-all duration-200 cursor-pointer relative flex flex-col justify-between flex-1 ${theme.card} ${
                       isSelected
-                        ? 'bg-slate-900/80 border-[#9764E9]/70 shadow-lg shadow-purple-950/20 ring-1 ring-purple-500/20'
-                        : `${theme.card} hover:border-slate-700/80 hover:bg-slate-900/40`
+                        ? 'border-[#9764E9]/80 ring-1 ring-purple-500/20'
+                        : 'hover:border-slate-700/80'
                     }`}
                   >
                     {/* Header Row: Icon + Module Name + Edit + Clean Minimalist Status Badge */}
-                    <div className="flex items-center justify-between mb-4">
+                    <div className="flex items-center justify-between">
                       <div className="flex items-center gap-2.5">
                         <div className="flex items-center justify-center shrink-0">
                           {renderDeviceIcon(
@@ -716,14 +717,14 @@ export default function DevicesPage({ onNavigateTab }) {
                         )}
                       </div>
 
-                      {/* Clean Minimalist Status Pill matching device page.png */}
+                      {/* Clean Minimalist Status Pill matching reference layout */}
                       <span className="text-xs font-medium text-emerald-400 bg-[#0e271f] border border-emerald-900/60 px-3.5 py-0.5 rounded-full select-none">
                         Active
                       </span>
                     </div>
 
                     {/* 3-Column Specifications Row */}
-                    <div className="grid grid-cols-3 gap-2 text-xs">
+                    <div className="grid grid-cols-3 gap-2 text-xs mt-3">
                       {/* Col 1: Hardware */}
                       <div>
                         <p className="text-[11px] text-slate-400 font-normal">Hardware</p>
@@ -760,12 +761,13 @@ export default function DevicesPage({ onNavigateTab }) {
             {/* ====================================================
                 RIGHT COLUMN (5 cols): Dynamic Device Inspector Panel
             ==================================================== */}
-            <div className="lg:col-span-5 xl:col-span-5 flex flex-col h-full">
+            <div className="lg:col-span-5 flex flex-col h-full">
               <div
-                className={`rounded-3xl p-6 sm:p-7 border ${theme.card} backdrop-blur-md flex flex-col justify-between h-full transition-all duration-300`}
+                className={`rounded-3xl p-6 sm:p-7 ${theme.card} flex flex-col justify-between h-full transition-all duration-300`}
               >
+                {/* Upper Content Group */}
                 <div>
-                  {/* 1. Header: Clean Icon + Selected Device Name (Matching Reference Design) */}
+                  {/* 1. Header: Clean Icon + Selected Device Name */}
                   <div className="flex items-center gap-3">
                     <div className="text-[#9764E9] shrink-0">
                       {renderDeviceIcon(selectedDevice.iconType, 'w-5 h-5 text-[#9764E9]')}
@@ -776,7 +778,7 @@ export default function DevicesPage({ onNavigateTab }) {
                   </div>
 
                   {/* 2. Hardware Specifications Section */}
-                  <div className="mt-6">
+                  <div className="mt-5">
                     <h3 className="text-sm font-semibold tracking-tight text-white mb-3">
                       Hardware Specifications
                     </h3>
@@ -810,7 +812,7 @@ export default function DevicesPage({ onNavigateTab }) {
                   </div>
 
                   {/* 3. Live Diagnostics Section */}
-                  <div className="mt-6">
+                  <div className="mt-5">
                     <h3 className="text-sm font-semibold tracking-tight text-white mb-2">
                       Live Diagnostics
                     </h3>
@@ -839,12 +841,12 @@ export default function DevicesPage({ onNavigateTab }) {
                   </div>
                 </div>
 
-                {/* 4. Structured Lower Diagnostic Container (Solving the Empty Space) */}
-                <div className={`mt-6 rounded-2xl border ${theme.innerFeed} p-4 flex flex-col justify-between min-h-[175px]`}>
+                {/* 4. Structured Lower Diagnostic Container (Fills remaining height) */}
+                <div className={`mt-5 flex-1 rounded-2xl ${theme.innerFeed} p-4 flex flex-col justify-between min-h-[160px]`}>
                   {/* Container Header Bar */}
                   <div className="flex items-center justify-between pb-2 mb-2 border-b border-slate-800/40">
                     <div className="flex items-center gap-2">
-                      <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
+                      <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
                       <span className="text-[11px] font-mono text-slate-300 font-medium">
                         {diagnosticView === 'waveform' ? 'Signal Telemetry Stream' : 'Serial Bus Monitor'}
                       </span>
@@ -886,14 +888,14 @@ export default function DevicesPage({ onNavigateTab }) {
                       <div className="relative w-full h-[70px] overflow-hidden">
                         <svg viewBox={`0 0 ${svgWidth} ${svgHeight}`} className="w-full h-full overflow-visible">
                           <defs>
-                            <linearGradient id="waveGrad" x1="0" y1="0" x2="0" y2="1">
-                              <stop offset="0%" stopColor="#9764E9" stopOpacity="0.35" />
+                            <linearGradient id="devicesWaveGrad" x1="0" y1="0" x2="0" y2="1">
+                              <stop offset="0%" stopColor="#9764E9" stopOpacity="0.3" />
                               <stop offset="100%" stopColor="#9764E9" stopOpacity="0.0" />
                             </linearGradient>
                           </defs>
 
                           {/* Gradient Area */}
-                          <path d={areaD} fill="url(#waveGrad)" />
+                          <path d={areaD} fill="url(#devicesWaveGrad)" />
 
                           {/* Spline Path */}
                           <path
@@ -905,26 +907,16 @@ export default function DevicesPage({ onNavigateTab }) {
                             className="transition-all duration-300 ease-out"
                           />
 
-                          {/* Active Realtime Pulse Dot at latest coordinate */}
+                          {/* Solid Realtime Data Marker at latest point */}
                           {coords.length > 0 && (
-                            <>
-                              <circle
-                                cx={coords[coords.length - 1].x}
-                                cy={coords[coords.length - 1].y}
-                                r="4"
-                                fill="#ffffff"
-                                stroke="#9764E9"
-                                strokeWidth="2"
-                              />
-                              <circle
-                                cx={coords[coords.length - 1].x}
-                                cy={coords[coords.length - 1].y}
-                                r="7"
-                                fill="#9764E9"
-                                fillOpacity="0.3"
-                                className="animate-ping"
-                              />
-                            </>
+                            <circle
+                              cx={coords[coords.length - 1].x}
+                              cy={coords[coords.length - 1].y}
+                              r="3.5"
+                              fill="#ffffff"
+                              stroke="#9764E9"
+                              strokeWidth="2"
+                            />
                           )}
                         </svg>
                       </div>
