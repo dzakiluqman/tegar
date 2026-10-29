@@ -8,7 +8,6 @@ import {
   TrendingUp,
   LogOut,
   Scan,
-  RefreshCw,
   Edit2,
   Check,
   X,
@@ -19,6 +18,8 @@ import {
   Activity,
   CheckCircle2,
   Network,
+  Terminal,
+  LineChart,
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 
@@ -40,11 +41,15 @@ export default function DevicesPage({ onNavigateTab }) {
   const [feedbackToast, setFeedbackToast] = useState(null);
 
   // Selected device ID for dynamic data binding to the right inspector panel
-  const [selectedDeviceId, setSelectedDeviceId] = useState('esp32-s3');
+  // Initialized to 'ov3660' to match reference layout
+  const [selectedDeviceId, setSelectedDeviceId] = useState('ov3660');
 
   // Inline editing state for module names
   const [editingId, setEditingId] = useState(null);
   const [editingName, setEditingName] = useState('');
+
+  // Lower Inspector Container View Mode: 'waveform' (diagnostic chart) | 'serial' (raw serial stream)
+  const [diagnosticView, setDiagnosticView] = useState('waveform');
 
   // Sync theme changes with DOM and localStorage
   const toggleTheme = () => {
@@ -76,7 +81,7 @@ export default function DevicesPage({ onNavigateTab }) {
   const userName = profile?.full_name || user?.user_metadata?.full_name || 'Dzakii Luqman Faid';
   const userEmail = user?.email || 'dzakiluqman27@gmail.com';
 
-  // Navigation tab items matching design screenshot exactly
+  // Navigation tab items matching design strictly
   const navTabs = ['Overview', 'Insights', 'Devices', 'Preferences'];
   const activeTab = 'Devices';
 
@@ -95,7 +100,7 @@ export default function DevicesPage({ onNavigateTab }) {
     }
   };
 
-  // Connected IoT hardware modules matching reference design
+  // Connected IoT hardware modules with comprehensive specs & telemetry
   const [devices, setDevices] = useState([
     {
       id: 'esp32-s3',
@@ -108,8 +113,8 @@ export default function DevicesPage({ onNavigateTab }) {
       status: 'Active',
       specs: {
         core: 'Tensilica Xtensa Dual-Core 32-bit LX7 @ 240MHz',
-        firmware: 'v1.0.1 - arm64-v8a',
-        hardwareId: '24:DC:C3:9B:4A:12',
+        firmware: 'ESP-IDF v5.1 / TEGAR v2.0.4',
+        hardwareId: '24:DC:C3:9B:4A:12 (COM3 CDC)',
         protocol: 'USB UART / WebSocket Sync',
       },
       telemetry: {
@@ -119,10 +124,18 @@ export default function DevicesPage({ onNavigateTab }) {
         primaryStatus: 'Optimal Clock',
         secondaries: [
           { label: 'Free Heap', val: '384.2', unit: 'KB' },
-          { label: 'Serial Latency', val: '12', unit: 'ms' },
+          { label: 'Serial Latency', val: '1.2', unit: 'ms' },
           { label: 'Core Voltage', val: '3.31', unit: 'V' },
         ],
-        statusDesc: 'Telemetry master bridge active with zero packet drops over USB CDC serial bus.',
+        waveform: [22, 24, 21, 26, 23, 25, 24, 22, 25, 24],
+        waveformUnit: '% CPU Core Load',
+        waveformRange: 'Core 0: 21%  |  Core 1: 27%',
+        serialLogs: [
+          { time: '14:20:11.750', tag: 'SYS', msg: 'USB CDC Serial bridge initialized on COM3' },
+          { time: '14:20:11.890', tag: 'OK', msg: 'Dual-core Xtensa running @ 240MHz without throttling' },
+          { time: '14:20:12.140', tag: 'BUS', msg: 'TX/RX packet rate: 50 packets/sec (0 drops)' },
+          { time: '14:20:12.380', tag: 'MEM', msg: 'Heap remaining: 384.2 KB (Min: 371.9 KB)' },
+        ],
       },
     },
     {
@@ -136,9 +149,9 @@ export default function DevicesPage({ onNavigateTab }) {
       status: 'Active',
       specs: {
         core: 'Piezoelectric Ultrasonic Transducer Array (40kHz)',
-        firmware: 'ESP-IDF v5.1 Pulse-Width HAL',
+        firmware: 'ESP-IDF Pulse-Width Interrupt HAL',
         hardwareId: 'GPIO_PIN_18_19 (Dual Pin)',
-        protocol: 'High-Precision Time-of-Flight (ToF)',
+        protocol: 'Time-of-Flight (ToF) Digital Pulse',
       },
       telemetry: {
         primaryLabel: 'Live Distance',
@@ -150,7 +163,15 @@ export default function DevicesPage({ onNavigateTab }) {
           { label: 'Sampling Rate', val: '20', unit: 'Hz' },
           { label: 'Sensor Drift', val: '±0.3', unit: 'cm' },
         ],
-        statusDesc: 'Ultrasonic baseline calibrated for ergonomic head-to-screen distance monitoring.',
+        waveform: [49.2, 49.5, 49.3, 49.7, 49.4, 49.5, 49.6, 49.4, 49.5, 49.5],
+        waveformUnit: 'Echo Distance (cm)',
+        waveformRange: 'Target Range: 45.0 – 60.0 cm',
+        serialLogs: [
+          { time: '14:20:11.890', tag: 'PULSE', msg: 'TRIG GPIO18: 10µs ultrasonic burst dispatched' },
+          { time: '14:20:11.893', tag: 'ECHO', msg: 'ECHO GPIO19: Duration 2.91ms -> Calculated: 49.52 cm' },
+          { time: '14:20:12.190', tag: 'FILTER', msg: 'Kalman filtering converged: variance < 0.08 cm' },
+          { time: '14:20:12.440', tag: 'STATUS', msg: 'Optimal head-to-screen distance maintained' },
+        ],
       },
     },
     {
@@ -164,21 +185,29 @@ export default function DevicesPage({ onNavigateTab }) {
       status: 'Active',
       specs: {
         core: 'InvenSense 6-Axis MotionTracking IMU (Gyro + Accel)',
-        firmware: 'DMP v6.12 Motion Driver',
+        firmware: 'InvenSense DMP v6.12 Firmware',
         hardwareId: 'I2C_ADDR_0x68 (SDA:21, SCL:22)',
-        protocol: 'I2C Fast Mode (400 kbps)',
+        protocol: 'I2C Fast Mode @ 400 kbps',
       },
       telemetry: {
         primaryLabel: 'Cervical Pitch',
         primaryVal: 6.3,
-        primaryUnit: '° (degree)',
+        primaryUnit: '°',
         primaryStatus: 'Safe Posture Angle',
         secondaries: [
           { label: 'Lateral Roll', val: '+1.2', unit: '°' },
           { label: 'Gyro Drift', val: '0.02', unit: '°/s' },
           { label: 'Gravity Vector', val: '0.98', unit: 'g' },
         ],
-        statusDesc: 'Digital Motion Processor (DMP) active with continuous zero-drift tilt compensation.',
+        waveform: [6.1, 6.3, 6.2, 6.5, 6.4, 6.2, 6.3, 6.4, 6.2, 6.3],
+        waveformUnit: 'Pitch Angle (°)',
+        waveformRange: 'Ergonomic Safe Limit: < 15.0°',
+        serialLogs: [
+          { time: '14:20:11.810', tag: 'I2C', msg: 'Addr 0x68: DMP FIFO packet read (42 bytes ok)' },
+          { time: '14:20:11.960', tag: 'DMP', msg: 'Quaternion q=[0.998, 0.055, 0.010, 0.003]' },
+          { time: '14:20:12.160', tag: 'CAL', msg: 'Zero-bias dynamic gyro compensation running' },
+          { time: '14:20:12.360', tag: 'POSTURE', msg: 'Upright alignment: Pitch 6.3° | Roll +1.2°' },
+        ],
       },
     },
     {
@@ -191,22 +220,30 @@ export default function DevicesPage({ onNavigateTab }) {
       lastSync: 'October 29, 2026',
       status: 'Active',
       specs: {
-        core: 'OmniVision 1/5" CMOS 3MP Image Sensor SoC',
-        firmware: 'ESP32-Camera HAL v2.0.4',
+        core: 'OmniVision 1/5" CMOS 3MP Image Sensor',
+        firmware: 'ESP32-CAM HAL v2.0.4',
         hardwareId: 'SCCB_ADDR_0x78 (Cam DVP 16-Pin)',
         protocol: 'DMA Parallel / MJPEG 30FPS',
       },
       telemetry: {
         primaryLabel: 'Stream Frame Rate',
-        primaryVal: 30.2,
+        primaryVal: 30.3,
         primaryUnit: 'FPS',
         primaryStatus: 'Fluid Video Stream',
         secondaries: [
-          { label: 'Resolution', val: '1600×1200', unit: 'UXGA' },
+          { label: 'Resolution', val: '1600x1200', unit: 'UXGA' },
           { label: 'Pose Latency', val: '22', unit: 'ms' },
           { label: 'Keypoints', val: '33 / 33', unit: 'Locked' },
         ],
-        statusDesc: 'High-speed camera video stream synchronized with MediaPipe pose landmark estimation.',
+        waveform: [30.1, 30.4, 30.2, 30.5, 30.3, 30.2, 30.4, 30.3, 30.5, 30.3],
+        waveformUnit: 'Frame Rate (FPS)',
+        waveformRange: 'DMA Bandwidth: 4.8 MB/s (100% Sync)',
+        serialLogs: [
+          { time: '14:20:11.842', tag: 'SCCB', msg: 'Sensor 0x78 ACK: OV3660 Silicon ID 0x3660 verified' },
+          { time: '14:20:12.104', tag: 'DMA', msg: 'Frame #4820 buffer transferred (1600x1200 @ 30.3 FPS)' },
+          { time: '14:20:12.280', tag: 'AI', msg: 'MediaPipe pose pipeline: 33 body keypoints locked' },
+          { time: '14:20:12.410', tag: 'LATENCY', msg: 'Inference pipeline latency: 22ms (Real-time OK)' },
+        ],
       },
     },
   ]);
@@ -291,23 +328,20 @@ export default function DevicesPage({ onNavigateTab }) {
     }
   };
 
-  // Theming classes synchronized pixel-for-pixel with Dashboard & Insights
+  // Theming classes synchronized strictly with Dashboard & Insights
   const theme = {
     bg: isDark ? 'bg-[#090d16]' : 'bg-[#f4f6fa]',
     text: isDark ? 'text-white' : 'text-slate-900',
     card: isDark
-      ? 'bg-[#13141f]/95 border-[#232438]/90 text-white shadow-xl shadow-black/30'
+      ? 'bg-slate-900/60 border-slate-800/80 text-white shadow-xl shadow-black/30'
       : 'bg-white/95 border-slate-200/90 text-slate-800 shadow-xl shadow-slate-200/50',
-    innerFeed: isDark ? 'bg-[#090a10] border-[#1c1d2e]' : 'bg-[#090a10] border-slate-700',
+    innerFeed: isDark ? 'bg-[#090b12] border-slate-800/80' : 'bg-slate-100/90 border-slate-200',
     sidebar: isDark
-      ? 'bg-[#13141f]/95 border-[#232438]/90'
+      ? 'bg-slate-900/60 border-slate-800/80'
       : 'bg-white/95 border-slate-200/90 shadow-md',
     navInactive: isDark
       ? 'border-[#232438] bg-[#13141f]/80 text-slate-300 hover:text-white hover:bg-slate-800/60'
       : 'border-slate-200 bg-white/90 text-slate-600 hover:text-slate-900 shadow-sm',
-    badge: isDark
-      ? 'border-slate-800 bg-slate-900/60 text-slate-400'
-      : 'border-slate-200 bg-slate-100 text-slate-600',
     muted: isDark ? 'text-slate-400' : 'text-slate-500',
     dropdown: isDark
       ? 'bg-[#161726] border-[#28293F] text-slate-200 shadow-2xl'
@@ -317,15 +351,49 @@ export default function DevicesPage({ onNavigateTab }) {
   // Calculate live oscillation for selected device primary metric
   let primaryDisplayVal = selectedDevice.telemetry.primaryVal;
   if (selectedDevice.id === 'hc-sr04') {
-    const osc = ((telemetryTick % 4) * 0.1 - 0.2);
+    const osc = (telemetryTick % 4) * 0.1 - 0.2;
     primaryDisplayVal = (49.5 + osc).toFixed(1);
   } else if (selectedDevice.id === 'mpu-6040') {
-    const osc = ((telemetryTick % 3) * 0.1 - 0.1);
+    const osc = (telemetryTick % 3) * 0.1 - 0.1;
     primaryDisplayVal = (6.3 + osc).toFixed(1);
   } else if (selectedDevice.id === 'ov3660') {
-    const osc = ((telemetryTick % 2) * 0.2 - 0.1);
-    primaryDisplayVal = (30.2 + osc).toFixed(1);
+    const osc = (telemetryTick % 2) * 0.2 - 0.1;
+    primaryDisplayVal = (30.3 + osc).toFixed(1);
   }
+
+  // Generate dynamic SVG sparkline coordinates for the lower diagnostic container
+  const waveformPoints = selectedDevice.telemetry.waveform.map((val, idx) => {
+    // apply slight tick variation for subtle life
+    const tickShift = idx === selectedDevice.telemetry.waveform.length - 1 ? (telemetryTick % 2) * 0.1 : 0;
+    return val + tickShift;
+  });
+
+  const minWave = Math.min(...waveformPoints);
+  const maxWave = Math.max(...waveformPoints);
+  const waveDiff = maxWave - minWave || 1;
+
+  const svgWidth = 420;
+  const svgHeight = 70;
+  const stepX = svgWidth / (waveformPoints.length - 1);
+
+  const coords = waveformPoints.map((val, idx) => {
+    const x = idx * stepX;
+    const y = svgHeight - 12 - ((val - minWave) / waveDiff) * (svgHeight - 24);
+    return { x, y, val };
+  });
+
+  // Construct smooth SVG cubic path
+  const pathD = coords.reduce((acc, pt, i, arr) => {
+    if (i === 0) return `M ${pt.x} ${pt.y}`;
+    const prev = arr[i - 1];
+    const cp1x = prev.x + (pt.x - prev.x) / 2;
+    const cp1y = prev.y;
+    const cp2x = prev.x + (pt.x - prev.x) / 2;
+    const cp2y = pt.y;
+    return `${acc} C ${cp1x} ${cp1y}, ${cp2x} ${cp2y}, ${pt.x} ${pt.y}`;
+  }, '');
+
+  const areaD = `${pathD} L ${coords[coords.length - 1].x} ${svgHeight} L ${coords[0].x} ${svgHeight} Z`;
 
   return (
     <div
@@ -341,11 +409,7 @@ export default function DevicesPage({ onNavigateTab }) {
                 : 'bg-[#0d2218]/95 border-emerald-500/40 text-emerald-300'
             }`}
           >
-            {feedbackToast.type === 'info' ? (
-              <RefreshCw className="w-4 h-4 text-purple-400 animate-spin shrink-0" />
-            ) : (
-              <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
-            )}
+            <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
             <span>{feedbackToast.message}</span>
           </div>
         </div>
@@ -568,7 +632,7 @@ export default function DevicesPage({ onNavigateTab }) {
               </p>
             </div>
 
-            {/* Action Button: [ Scan Devices ] - Fully rounded pill-shaped */}
+            {/* Action Button: [ Scan Devices ] - Fully rounded pill-shaped on both ends */}
             <button
               onClick={handleScanDevices}
               disabled={isScanning}
@@ -582,7 +646,7 @@ export default function DevicesPage({ onNavigateTab }) {
           {/* Bento-Grid 2-Column Architecture */}
           <div className="w-full grid grid-cols-1 lg:grid-cols-12 gap-6 items-stretch">
             {/* ====================================================
-                LEFT COLUMN (7 cols): Dynamic Device & Module List
+                LEFT COLUMN (7 cols): Clean Minimalist Device List
             ==================================================== */}
             <div className="lg:col-span-7 xl:col-span-7 flex flex-col gap-4">
               {devices.map((device) => {
@@ -595,19 +659,17 @@ export default function DevicesPage({ onNavigateTab }) {
                     onClick={() => setSelectedDeviceId(device.id)}
                     className={`rounded-3xl p-5 sm:p-6 border backdrop-blur-md transition-all duration-200 cursor-pointer relative ${
                       isSelected
-                        ? 'bg-[#151627]/98 border-purple-500/60 shadow-xl shadow-purple-950/20 ring-1 ring-purple-500/20'
-                        : `${theme.card} hover:border-slate-700/80 hover:bg-[#151624]/80`
+                        ? 'bg-slate-900/80 border-[#9764E9]/70 shadow-lg shadow-purple-950/20 ring-1 ring-purple-500/20'
+                        : `${theme.card} hover:border-slate-700/80 hover:bg-slate-900/40`
                     }`}
                   >
-                    {/* Header Row: Icon + Module Name + Edit + Minimalist Active Badge */}
+                    {/* Header Row: Icon + Module Name + Edit + Clean Minimalist Status Badge */}
                     <div className="flex items-center justify-between mb-4">
                       <div className="flex items-center gap-2.5">
                         <div className="flex items-center justify-center shrink-0">
                           {renderDeviceIcon(
                             device.iconType,
-                            isSelected
-                              ? 'w-4 h-4 text-[#a855f7]'
-                              : 'w-4 h-4 text-[#9764E9]'
+                            'w-4 h-4 text-[#9764E9]'
                           )}
                         </div>
 
@@ -645,7 +707,7 @@ export default function DevicesPage({ onNavigateTab }) {
                             </span>
                             <button
                               onClick={(e) => handleStartEdit(e, device)}
-                              className="text-slate-400 hover:text-white transition-colors cursor-pointer p-0.5"
+                              className="text-slate-500 hover:text-white transition-colors cursor-pointer p-0.5"
                               title="Edit Module Name"
                             >
                               <Edit2 className="w-3 h-3 text-slate-400" />
@@ -654,9 +716,8 @@ export default function DevicesPage({ onNavigateTab }) {
                         )}
                       </div>
 
-                      {/* Clean Minimalist Status Indicator matching application style */}
-                      <span className="flex items-center gap-1.5 text-xs font-medium text-emerald-400">
-                        <span className="w-2 h-2 rounded-full bg-emerald-400" />
+                      {/* Clean Minimalist Status Pill matching device page.png */}
+                      <span className="text-xs font-medium text-emerald-400 bg-[#0e271f] border border-emerald-900/60 px-3.5 py-0.5 rounded-full select-none">
                         Active
                       </span>
                     </div>
@@ -675,7 +736,7 @@ export default function DevicesPage({ onNavigateTab }) {
                       <div>
                         <p className="text-[11px] text-slate-400 font-normal">Connection Link</p>
                         <div className="flex items-center gap-1.5 text-xs text-slate-300 font-mono mt-1">
-                          {/* Mini Green Link Capsule */}
+                          {/* Mini Green Capsule Link Indicator */}
                           <span className="w-4 h-2 rounded-full border border-emerald-400 flex items-center justify-center shrink-0">
                             <span className="w-1.5 h-0.5 rounded-full bg-emerald-400" />
                           </span>
@@ -697,115 +758,207 @@ export default function DevicesPage({ onNavigateTab }) {
             </div>
 
             {/* ====================================================
-                RIGHT COLUMN (5 cols): Streamlined Device Inspector
+                RIGHT COLUMN (5 cols): Dynamic Device Inspector Panel
             ==================================================== */}
             <div className="lg:col-span-5 xl:col-span-5 flex flex-col h-full">
               <div
-                className={`rounded-3xl p-6 border ${theme.card} backdrop-blur-md flex flex-col justify-between h-full transition-all duration-300`}
+                className={`rounded-3xl p-6 sm:p-7 border ${theme.card} backdrop-blur-md flex flex-col justify-between h-full transition-all duration-300`}
               >
-                {/* 1. Header: Selected Device Name, Interface Port & Clean Status */}
                 <div>
-                  <div className="flex items-center justify-between pb-4 border-b border-slate-800/40">
-                    <div className="flex items-center gap-3">
-                      <div className="w-10 h-10 rounded-2xl bg-purple-950/40 border border-purple-700/50 flex items-center justify-center text-[#9764E9] shrink-0">
-                        {renderDeviceIcon(selectedDevice.iconType, 'w-5 h-5 text-[#9764E9]')}
-                      </div>
-                      <div>
-                        <h2 className="font-semibold text-base sm:text-lg tracking-tight text-white leading-tight">
-                          {selectedDevice.name}
-                        </h2>
-                        <p className="text-[11px] font-mono text-slate-400 mt-0.5">
-                          Interface: {selectedDevice.baudRate}
-                        </p>
-                      </div>
+                  {/* 1. Header: Clean Icon + Selected Device Name (Matching Reference Design) */}
+                  <div className="flex items-center gap-3">
+                    <div className="text-[#9764E9] shrink-0">
+                      {renderDeviceIcon(selectedDevice.iconType, 'w-5 h-5 text-[#9764E9]')}
                     </div>
-
-                    <span className="flex items-center gap-1.5 text-xs font-medium text-emerald-400 shrink-0">
-                      <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
-                      Active
-                    </span>
+                    <h2 className="font-semibold text-base sm:text-lg tracking-tight text-white leading-tight">
+                      {selectedDevice.name}
+                    </h2>
                   </div>
 
-                  {/* 2. Streamlined Hardware Specifications */}
-                  <div className="mt-5">
-                    <h3 className="text-xs font-mono uppercase tracking-wider text-slate-400 mb-3">
+                  {/* 2. Hardware Specifications Section */}
+                  <div className="mt-6">
+                    <h3 className="text-sm font-semibold tracking-tight text-white mb-3">
                       Hardware Specifications
                     </h3>
 
-                    <div className={`rounded-2xl p-4 border ${theme.innerFeed} space-y-2.5 text-xs font-mono`}>
+                    <div className="space-y-2.5 text-xs">
                       <div className="flex items-center justify-between">
-                        <span className="text-slate-400">Hardware Core</span>
-                        <span className="text-slate-200 text-right font-medium truncate max-w-[220px]">
+                        <span className="text-slate-400 font-normal">Hardware Core</span>
+                        <span className="text-slate-200 text-right font-mono truncate max-w-[230px]">
                           {selectedDevice.specs.core}
                         </span>
                       </div>
-                      <div className="flex items-center justify-between pt-2 border-t border-slate-800/40">
-                        <span className="text-slate-400">Firmware / Driver</span>
-                        <span className="text-emerald-400 text-right font-medium">
+                      <div className="flex items-center justify-between">
+                        <span className="text-slate-400 font-normal">Firmware / Driver</span>
+                        <span className="text-slate-200 text-right font-mono">
                           {selectedDevice.specs.firmware}
                         </span>
                       </div>
-                      <div className="flex items-center justify-between pt-2 border-t border-slate-800/40">
-                        <span className="text-slate-400">MAC / Hardware ID</span>
-                        <span className="text-slate-300 text-right">
+                      <div className="flex items-center justify-between">
+                        <span className="text-slate-400 font-normal">MAC / Hardware ID</span>
+                        <span className="text-slate-200 text-right font-mono">
                           {selectedDevice.specs.hardwareId}
                         </span>
                       </div>
-                      <div className="flex items-center justify-between pt-2 border-t border-slate-800/40">
-                        <span className="text-slate-400">Communication Protocol</span>
-                        <span className="text-slate-300 text-right">
+                      <div className="flex items-center justify-between">
+                        <span className="text-slate-400 font-normal">Communication Protocol</span>
+                        <span className="text-slate-200 text-right font-mono">
                           {selectedDevice.specs.protocol}
                         </span>
                       </div>
                     </div>
                   </div>
-                </div>
 
-                {/* 3. Streamlined Live Diagnostics & Telemetry Readout */}
-                <div className="mt-5 flex-1 flex flex-col justify-end">
-                  <div className="flex items-center justify-between mb-3">
-                    <h3 className="text-xs font-mono uppercase tracking-wider text-slate-400">
-                      Live Diagnostics & Telemetry
+                  {/* 3. Live Diagnostics Section */}
+                  <div className="mt-6">
+                    <h3 className="text-sm font-semibold tracking-tight text-white mb-2">
+                      Live Diagnostics
                     </h3>
-                    <span className="flex items-center gap-1.5 text-[11px] font-mono text-emerald-400">
-                      <Activity className="w-3.5 h-3.5 text-emerald-400 animate-pulse" />
-                      Streaming 50Hz
-                    </span>
-                  </div>
 
-                  <div className={`rounded-2xl p-5 border ${theme.innerFeed}`}>
-                    {/* Primary Large Metric matching Bento-Grid style */}
-                    <div className="flex items-baseline justify-between mb-4">
-                      <div className="flex items-baseline">
-                        <span className="text-4xl sm:text-5xl font-light tracking-tight text-white">
-                          {primaryDisplayVal}
-                        </span>
-                        <span className="text-base sm:text-lg font-light ml-2 text-slate-400">
-                          {selectedDevice.telemetry.primaryUnit}
-                        </span>
-                      </div>
-                      <span className="text-xs font-mono text-emerald-400 bg-emerald-950/40 border border-emerald-800/30 px-2.5 py-0.5 rounded-full">
-                        ● {selectedDevice.telemetry.primaryStatus}
+                    {/* Primary Large Metric */}
+                    <div className="flex items-baseline mb-3">
+                      <span className="text-5xl font-light tracking-tight text-white">
+                        {primaryDisplayVal}
+                      </span>
+                      <span className="text-base font-light ml-2 text-slate-400">
+                        {selectedDevice.telemetry.primaryUnit}
                       </span>
                     </div>
 
-                    {/* Secondary Metrics Row */}
-                    <div className="grid grid-cols-3 gap-2 pt-3 border-t border-slate-800/40 text-xs font-mono">
+                    {/* Secondary Metrics Row (3 Columns) */}
+                    <div className="grid grid-cols-3 gap-2 pt-2 border-t border-slate-800/40 text-xs">
                       {selectedDevice.telemetry.secondaries.map((sec, idx) => (
                         <div key={idx}>
-                          <p className="text-[10px] text-slate-500 uppercase">{sec.label}</p>
-                          <p className="text-xs font-medium text-slate-200 mt-0.5">
-                            {sec.val} <span className="text-[10px] text-slate-400">{sec.unit}</span>
+                          <p className="text-[11px] text-slate-400 font-normal">{sec.label}</p>
+                          <p className="text-xs font-mono text-slate-200 mt-0.5">
+                            {sec.val} <span className="text-[10px] text-slate-400 ml-0.5">{sec.unit}</span>
                           </p>
                         </div>
                       ))}
                     </div>
-
-                    {/* Brief Status Note */}
-                    <p className="text-[11px] text-slate-400 font-mono mt-4 pt-2.5 border-t border-slate-800/40 leading-relaxed">
-                      {selectedDevice.telemetry.statusDesc}
-                    </p>
                   </div>
+                </div>
+
+                {/* 4. Structured Lower Diagnostic Container (Solving the Empty Space) */}
+                <div className={`mt-6 rounded-2xl border ${theme.innerFeed} p-4 flex flex-col justify-between min-h-[175px]`}>
+                  {/* Container Header Bar */}
+                  <div className="flex items-center justify-between pb-2 mb-2 border-b border-slate-800/40">
+                    <div className="flex items-center gap-2">
+                      <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
+                      <span className="text-[11px] font-mono text-slate-300 font-medium">
+                        {diagnosticView === 'waveform' ? 'Signal Telemetry Stream' : 'Serial Bus Monitor'}
+                      </span>
+                    </div>
+
+                    {/* View Switcher: Waveform vs Serial */}
+                    <div className="flex items-center gap-1 bg-slate-900/60 p-0.5 rounded-lg border border-slate-800/60">
+                      <button
+                        onClick={() => setDiagnosticView('waveform')}
+                        className={`px-2 py-0.5 rounded text-[10px] font-mono transition-colors flex items-center gap-1 ${
+                          diagnosticView === 'waveform'
+                            ? 'bg-[#9764E9]/20 text-purple-300 font-medium'
+                            : 'text-slate-400 hover:text-slate-200'
+                        }`}
+                        title="Tampilkan grafik gelombang telemetry"
+                      >
+                        <LineChart className="w-3 h-3" />
+                        <span>Waveform</span>
+                      </button>
+                      <button
+                        onClick={() => setDiagnosticView('serial')}
+                        className={`px-2 py-0.5 rounded text-[10px] font-mono transition-colors flex items-center gap-1 ${
+                          diagnosticView === 'serial'
+                            ? 'bg-[#9764E9]/20 text-purple-300 font-medium'
+                            : 'text-slate-400 hover:text-slate-200'
+                        }`}
+                        title="Tampilkan raw serial stream feed"
+                      >
+                        <Terminal className="w-3 h-3" />
+                        <span>Serial Log</span>
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Body: Diagnostic Waveform or Raw Serial Feed */}
+                  {diagnosticView === 'waveform' ? (
+                    <div className="flex flex-col justify-between flex-1">
+                      {/* Live SVG Signal Waveform */}
+                      <div className="relative w-full h-[70px] overflow-hidden">
+                        <svg viewBox={`0 0 ${svgWidth} ${svgHeight}`} className="w-full h-full overflow-visible">
+                          <defs>
+                            <linearGradient id="waveGrad" x1="0" y1="0" x2="0" y2="1">
+                              <stop offset="0%" stopColor="#9764E9" stopOpacity="0.35" />
+                              <stop offset="100%" stopColor="#9764E9" stopOpacity="0.0" />
+                            </linearGradient>
+                          </defs>
+
+                          {/* Gradient Area */}
+                          <path d={areaD} fill="url(#waveGrad)" />
+
+                          {/* Spline Path */}
+                          <path
+                            d={pathD}
+                            fill="none"
+                            stroke="#9764E9"
+                            strokeWidth="2"
+                            strokeLinecap="round"
+                            className="transition-all duration-300 ease-out"
+                          />
+
+                          {/* Active Realtime Pulse Dot at latest coordinate */}
+                          {coords.length > 0 && (
+                            <>
+                              <circle
+                                cx={coords[coords.length - 1].x}
+                                cy={coords[coords.length - 1].y}
+                                r="4"
+                                fill="#ffffff"
+                                stroke="#9764E9"
+                                strokeWidth="2"
+                              />
+                              <circle
+                                cx={coords[coords.length - 1].x}
+                                cy={coords[coords.length - 1].y}
+                                r="7"
+                                fill="#9764E9"
+                                fillOpacity="0.3"
+                                className="animate-ping"
+                              />
+                            </>
+                          )}
+                        </svg>
+                      </div>
+
+                      {/* Waveform Metric Footer */}
+                      <div className="flex items-center justify-between pt-2 border-t border-slate-800/40 text-[10px] font-mono text-slate-400">
+                        <span>{selectedDevice.telemetry.waveformRange}</span>
+                        <span className="text-emerald-400 flex items-center gap-1">
+                          <Activity className="w-3 h-3 text-emerald-400" />
+                          50Hz • Real-Time Sync
+                        </span>
+                      </div>
+                    </div>
+                  ) : (
+                    /* Raw Serial Stream Terminal View */
+                    <div className="flex flex-col justify-between flex-1 font-mono text-[11px] space-y-1.5 overflow-hidden">
+                      <div className="space-y-1">
+                        {selectedDevice.telemetry.serialLogs.map((log, i) => (
+                          <div key={i} className="flex items-center gap-2 text-slate-300 truncate">
+                            <span className="text-slate-500 text-[10px]">{log.time}</span>
+                            <span className="px-1.5 py-0.2 rounded text-[9px] bg-purple-950/50 text-purple-300 border border-purple-800/40">
+                              {log.tag}
+                            </span>
+                            <span className="text-slate-300 truncate">{log.msg}</span>
+                          </div>
+                        ))}
+                      </div>
+
+                      <div className="pt-1.5 border-t border-slate-800/40 flex items-center justify-between text-[10px] text-slate-400">
+                        <span>Bus Link: {selectedDevice.baudRate}</span>
+                        <span className="text-emerald-400">0 Packet Drops</span>
+                      </div>
+                    </div>
+                  )}
                 </div>
               </div>
             </div>
