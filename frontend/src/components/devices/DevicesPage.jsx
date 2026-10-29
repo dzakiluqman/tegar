@@ -15,11 +15,8 @@ import {
   Ruler,
   Compass,
   Video,
-  Activity,
   CheckCircle2,
   Network,
-  Terminal,
-  LineChart,
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 
@@ -47,9 +44,6 @@ export default function DevicesPage({ onNavigateTab }) {
   // Inline editing state for module names
   const [editingId, setEditingId] = useState(null);
   const [editingName, setEditingName] = useState('');
-
-  // Lower Inspector Container View Mode: 'waveform' (diagnostic chart) | 'serial' (raw serial stream)
-  const [diagnosticView, setDiagnosticView] = useState('waveform');
 
   // Sync theme changes with DOM and localStorage
   const toggleTheme = () => {
@@ -127,9 +121,7 @@ export default function DevicesPage({ onNavigateTab }) {
           { label: 'Serial Latency', val: '1.2', unit: 'ms' },
           { label: 'Core Voltage', val: '3.31', unit: 'V' },
         ],
-        waveform: [22, 24, 21, 26, 23, 25, 24, 22, 25, 24],
-        waveformUnit: '% CPU Core Load',
-        waveformRange: 'Core 0: 21%  |  Core 1: 27%',
+        streamHeights: [16, 24, 48, 30, 78, 44, 40, 26, 54, 42, 74, 54, 46],
         serialLogs: [
           { time: '14:20:11.750', tag: 'SYS', msg: 'USB CDC Serial bridge initialized on COM3' },
           { time: '14:20:11.890', tag: 'OK', msg: 'Dual-core Xtensa running @ 240MHz without throttling' },
@@ -163,9 +155,7 @@ export default function DevicesPage({ onNavigateTab }) {
           { label: 'Sampling Rate', val: '20', unit: 'Hz' },
           { label: 'Sensor Drift', val: '±0.3', unit: 'cm' },
         ],
-        waveform: [49.2, 49.5, 49.3, 49.7, 49.4, 49.5, 49.6, 49.4, 49.5, 49.5],
-        waveformUnit: 'Echo Distance (cm)',
-        waveformRange: 'Target Range: 45.0 – 60.0 cm',
+        streamHeights: [12, 20, 52, 34, 76, 42, 38, 28, 52, 40, 78, 58, 48],
         serialLogs: [
           { time: '14:20:11.890', tag: 'PULSE', msg: 'TRIG GPIO18: 10µs ultrasonic burst dispatched' },
           { time: '14:20:11.893', tag: 'ECHO', msg: 'ECHO GPIO19: Duration 2.91ms -> Calculated: 49.52 cm' },
@@ -199,9 +189,7 @@ export default function DevicesPage({ onNavigateTab }) {
           { label: 'Gyro Drift', val: '0.02', unit: '°/s' },
           { label: 'Gravity Vector', val: '0.98', unit: 'g' },
         ],
-        waveform: [6.1, 6.3, 6.2, 6.5, 6.4, 6.2, 6.3, 6.4, 6.2, 6.3],
-        waveformUnit: 'Pitch Angle (°)',
-        waveformRange: 'Ergonomic Safe Limit: < 15.0°',
+        streamHeights: [15, 26, 46, 30, 82, 46, 42, 24, 56, 44, 72, 52, 44],
         serialLogs: [
           { time: '14:20:11.810', tag: 'I2C', msg: 'Addr 0x68: DMP FIFO packet read (42 bytes ok)' },
           { time: '14:20:11.960', tag: 'DMP', msg: 'Quaternion q=[0.998, 0.055, 0.010, 0.003]' },
@@ -235,9 +223,7 @@ export default function DevicesPage({ onNavigateTab }) {
           { label: 'Pose Latency', val: '22', unit: 'ms' },
           { label: 'Keypoints', val: '33 / 33', unit: 'Locked' },
         ],
-        waveform: [30.1, 30.4, 30.2, 30.5, 30.3, 30.2, 30.4, 30.3, 30.5, 30.3],
-        waveformUnit: 'Frame Rate (FPS)',
-        waveformRange: 'DMA Bandwidth: 4.8 MB/s (100% Sync)',
+        streamHeights: [14, 22, 50, 32, 80, 44, 40, 26, 54, 42, 76, 56, 48],
         serialLogs: [
           { time: '14:20:11.842', tag: 'SCCB', msg: 'Sensor 0x78 ACK: OV3660 Silicon ID 0x3660 verified' },
           { time: '14:20:12.104', tag: 'DMA', msg: 'Frame #4820 buffer transferred (1600x1200 @ 30.3 FPS)' },
@@ -361,28 +347,26 @@ export default function DevicesPage({ onNavigateTab }) {
     primaryDisplayVal = (30.3 + osc).toFixed(1);
   }
 
-  // Generate dynamic SVG sparkline coordinates for the lower diagnostic container
-  const waveformPoints = selectedDevice.telemetry.waveform.map((val, idx) => {
-    const tickShift = idx === selectedDevice.telemetry.waveform.length - 1 ? (telemetryTick % 2) * 0.1 : 0;
-    return val + tickShift;
+  // Stream Monitoring multi-peak waveform matching reference design (media_1793310279706_c8ca5b5b.png)
+  const baseStreamHeights = selectedDevice.telemetry.streamHeights || [14, 22, 50, 32, 80, 44, 40, 26, 54, 42, 76, 56, 48];
+  const streamPoints = baseStreamHeights.map((val, idx) => {
+    const osc = Math.sin(telemetryTick * 1.2 + idx * 0.8) * 1.5;
+    return Math.max(8, Math.min(88, val + osc));
   });
 
-  const minWave = Math.min(...waveformPoints);
-  const maxWave = Math.max(...waveformPoints);
-  const waveDiff = maxWave - minWave || 1;
+  const svgWidth = 440;
+  const svgHeight = 90;
+  const baselineY = 82;
+  const stepX = svgWidth / (streamPoints.length - 1);
 
-  const svgWidth = 420;
-  const svgHeight = 70;
-  const stepX = svgWidth / (waveformPoints.length - 1);
-
-  const coords = waveformPoints.map((val, idx) => {
+  const streamCoords = streamPoints.map((val, idx) => {
     const x = idx * stepX;
-    const y = svgHeight - 12 - ((val - minWave) / waveDiff) * (svgHeight - 24);
-    return { x, y, val };
+    const y = baselineY - (val / 100) * (baselineY - 10);
+    return { x, y };
   });
 
-  // Construct smooth SVG cubic path
-  const pathD = coords.reduce((acc, pt, i, arr) => {
+  // Construct smooth cubic bezier spline
+  const streamPathD = streamCoords.reduce((acc, pt, i, arr) => {
     if (i === 0) return `M ${pt.x} ${pt.y}`;
     const prev = arr[i - 1];
     const cp1x = prev.x + (pt.x - prev.x) / 2;
@@ -392,7 +376,7 @@ export default function DevicesPage({ onNavigateTab }) {
     return `${acc} C ${cp1x} ${cp1y}, ${cp2x} ${cp2y}, ${pt.x} ${pt.y}`;
   }, '');
 
-  const areaD = `${pathD} L ${coords[coords.length - 1].x} ${svgHeight} L ${coords[0].x} ${svgHeight} Z`;
+  const streamAreaD = `${streamPathD} L ${svgWidth} ${baselineY} L 0 ${baselineY} Z`;
 
   return (
     <div
@@ -843,116 +827,84 @@ export default function DevicesPage({ onNavigateTab }) {
                   </div>
                 </div>
 
-                {/* 4. Structured Lower Diagnostic Container (Fills remaining height) */}
-                <div className={`mt-5 flex-1 rounded-2xl border ${theme.innerFeed} p-4 flex flex-col justify-between min-h-[160px]`}>
-                  {/* Container Header Bar */}
-                  <div className="flex items-center justify-between pb-2 mb-2 border-b border-[#232438]/80">
-                    <div className="flex items-center gap-2">
-                      <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
-                      <span className="text-[11px] font-mono text-slate-300 font-medium">
-                        {diagnosticView === 'waveform' ? 'Signal Telemetry Stream' : 'Serial Bus Monitor'}
-                      </span>
-                    </div>
+                {/* 4. Stream Monitoring Container (Matching user design screenshot - Waveform Only) */}
+                <div className="mt-5 flex-1 rounded-3xl bg-[#0a0b12] border border-[#1c1d2e] p-5 sm:p-6 flex flex-col justify-between min-h-[175px]">
+                  {/* Header: Title on Left, Waveform Pill on Right */}
+                  <div className="flex items-center justify-between mb-4">
+                    <h3 className="text-sm sm:text-base font-medium text-white tracking-tight">
+                      Stream Monitoring
+                    </h3>
 
-                    {/* View Switcher: Waveform vs Serial */}
-                    <div className={`flex items-center gap-1 ${isDark ? 'bg-[#13141f] border-[#232438]' : 'bg-slate-800 border-slate-700'} p-0.5 rounded-lg border`}>
-                      <button
-                        onClick={() => setDiagnosticView('waveform')}
-                        className={`px-2 py-0.5 rounded text-[10px] font-mono transition-colors flex items-center gap-1 ${
-                          diagnosticView === 'waveform'
-                            ? 'bg-[#9764E9]/20 text-purple-300 font-medium'
-                            : 'text-slate-400 hover:text-slate-200'
-                        }`}
-                        title="Tampilkan grafik gelombang telemetry"
-                      >
-                        <LineChart className="w-3 h-3" />
-                        <span>Waveform</span>
-                      </button>
-                      <button
-                        onClick={() => setDiagnosticView('serial')}
-                        className={`px-2 py-0.5 rounded text-[10px] font-mono transition-colors flex items-center gap-1 ${
-                          diagnosticView === 'serial'
-                            ? 'bg-[#9764E9]/20 text-purple-300 font-medium'
-                            : 'text-slate-400 hover:text-slate-200'
-                        }`}
-                        title="Tampilkan raw serial stream feed"
-                      >
-                        <Terminal className="w-3 h-3" />
-                        <span>Serial Log</span>
-                      </button>
-                    </div>
+                    <span className="px-4 py-1.5 rounded-full text-xs font-medium bg-gradient-to-r from-[#3e2e63] to-[#8050cb] text-white shadow-md shadow-purple-950/40 select-none">
+                      Waveform
+                    </span>
                   </div>
 
-                  {/* Body: Diagnostic Waveform or Raw Serial Feed */}
-                  {diagnosticView === 'waveform' ? (
-                    <div className="flex flex-col justify-between flex-1">
-                      {/* Live SVG Signal Waveform */}
-                      <div className="relative w-full h-[70px] overflow-hidden">
-                        <svg viewBox={`0 0 ${svgWidth} ${svgHeight}`} className="w-full h-full overflow-visible">
-                          <defs>
-                            <linearGradient id="devicesWaveGrad" x1="0" y1="0" x2="0" y2="1">
-                              <stop offset="0%" stopColor="#9764E9" stopOpacity="0.3" />
-                              <stop offset="100%" stopColor="#9764E9" stopOpacity="0.0" />
-                            </linearGradient>
-                          </defs>
+                  {/* Body: High-Fidelity Multi-Peak Waveform View */}
+                  <div className="relative w-full h-[95px] flex items-end overflow-hidden">
+                    <svg
+                      viewBox={`0 0 ${svgWidth} ${svgHeight}`}
+                      className="w-full h-full overflow-visible"
+                      preserveAspectRatio="none"
+                    >
+                      <defs>
+                        <linearGradient id="streamMonitoringGrad" x1="0" y1="0" x2="0" y2="1">
+                          <stop offset="0%" stopColor="#9d6ae8" stopOpacity="0.45" />
+                          <stop offset="65%" stopColor="#9d6ae8" stopOpacity="0.12" />
+                          <stop offset="100%" stopColor="#9d6ae8" stopOpacity="0.0" />
+                        </linearGradient>
+                      </defs>
 
-                          {/* Gradient Area */}
-                          <path d={areaD} fill="url(#devicesWaveGrad)" />
+                      {/* Baseline Line */}
+                      <line
+                        x1="0"
+                        y1={baselineY}
+                        x2={svgWidth}
+                        y2={baselineY}
+                        stroke="#1b1c2e"
+                        strokeWidth="1.5"
+                      />
 
-                          {/* Spline Path */}
-                          <path
-                            d={pathD}
-                            fill="none"
-                            stroke="#9764E9"
-                            strokeWidth="2"
-                            strokeLinecap="round"
-                            className="transition-all duration-300 ease-out"
+                      {/* Gradient Area under Curve */}
+                      <path d={streamAreaD} fill="url(#streamMonitoringGrad)" />
+
+                      {/* Spline Path Line */}
+                      <path
+                        d={streamPathD}
+                        fill="none"
+                        stroke="#9d6ae8"
+                        strokeWidth="2.5"
+                        strokeLinecap="round"
+                        className="transition-all duration-300 ease-out"
+                      />
+
+                      {/* Glowing Luminous Endpoint Dot at the right */}
+                      {streamCoords.length > 0 && (
+                        <g>
+                          <circle
+                            cx={streamCoords[streamCoords.length - 1].x}
+                            cy={streamCoords[streamCoords.length - 1].y}
+                            r="10"
+                            fill="#9764E9"
+                            fillOpacity="0.25"
                           />
-
-                          {/* Solid Realtime Data Marker at latest point */}
-                          {coords.length > 0 && (
-                            <circle
-                              cx={coords[coords.length - 1].x}
-                              cy={coords[coords.length - 1].y}
-                              r="3.5"
-                              fill="#ffffff"
-                              stroke="#9764E9"
-                              strokeWidth="2"
-                            />
-                          )}
-                        </svg>
-                      </div>
-
-                      {/* Waveform Metric Footer */}
-                      <div className="flex items-center justify-between pt-2 border-t border-[#232438]/80 text-[10px] font-mono text-slate-400">
-                        <span>{selectedDevice.telemetry.waveformRange}</span>
-                        <span className="text-emerald-400 flex items-center gap-1">
-                          <Activity className="w-3 h-3 text-emerald-400" />
-                          50Hz • Real-Time Sync
-                        </span>
-                      </div>
-                    </div>
-                  ) : (
-                    /* Raw Serial Stream Terminal View */
-                    <div className="flex flex-col justify-between flex-1 font-mono text-[11px] space-y-1.5 overflow-hidden">
-                      <div className="space-y-1">
-                        {selectedDevice.telemetry.serialLogs.map((log, i) => (
-                          <div key={i} className="flex items-center gap-2 text-slate-300 truncate">
-                            <span className="text-slate-500 text-[10px]">{log.time}</span>
-                            <span className="px-1.5 py-0.2 rounded text-[9px] bg-purple-950/50 text-purple-300 border border-purple-800/40">
-                              {log.tag}
-                            </span>
-                            <span className="text-slate-300 truncate">{log.msg}</span>
-                          </div>
-                        ))}
-                      </div>
-
-                      <div className="pt-1.5 border-t border-[#232438]/80 flex items-center justify-between text-[10px] text-slate-400">
-                        <span>Bus Link: {selectedDevice.baudRate}</span>
-                        <span className="text-emerald-400">0 Packet Drops</span>
-                      </div>
-                    </div>
-                  )}
+                          <circle
+                            cx={streamCoords[streamCoords.length - 1].x}
+                            cy={streamCoords[streamCoords.length - 1].y}
+                            r="5.5"
+                            fill="#c084fc"
+                            fillOpacity="0.75"
+                          />
+                          <circle
+                            cx={streamCoords[streamCoords.length - 1].x}
+                            cy={streamCoords[streamCoords.length - 1].y}
+                            r="2.5"
+                            fill="#ffffff"
+                          />
+                        </g>
+                      )}
+                    </svg>
+                  </div>
                 </div>
               </div>
             </div>
