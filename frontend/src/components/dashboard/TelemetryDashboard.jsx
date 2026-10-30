@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useMemo } from 'react';
 import {
   Bell,
   Sun,
@@ -16,18 +16,17 @@ import {
   Video,
   LineChart,
   FileText,
+  Cpu,
+  CheckCircle2,
+  AlertTriangle
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import InsightsPage from '../insights/InsightsPage';
 import DevicesPage from '../devices/DevicesPage';
-
+import { saveCalibrationOffset } from '../../lib/supabase';
 
 // Semicircular Gauge for Pitch (MPU-6050)
 function PitchGauge({ pitch = 6.3, isDark = true }) {
-  // Center (100, 85), Radius 65
-  // Green zone: 180° to 125°
-  // Orange zone: 125° to 55°
-  // Red zone: 55° to 0°
   const clampedPitch = Math.max(0, Math.min(45, pitch));
   const needleAngle = 180 - (clampedPitch / 45) * 180;
   const needleRad = (needleAngle * Math.PI) / 180;
@@ -38,7 +37,7 @@ function PitchGauge({ pitch = 6.3, isDark = true }) {
   return (
     <div className="relative w-full flex flex-col items-center justify-center my-1 select-none">
       <svg viewBox="0 0 200 98" className="w-48 sm:w-56 overflow-visible">
-        {/* Safe Zone (Green Arc) */}
+        {/* Safe Zone (Green Arc: 0° - 10°) */}
         <path
           d="M 35 85 A 65 65 0 0 1 62.72 31.76"
           fill="none"
@@ -46,14 +45,14 @@ function PitchGauge({ pitch = 6.3, isDark = true }) {
           strokeWidth="9"
           strokeLinecap="round"
         />
-        {/* Warning Zone (Orange/Yellow Arc) */}
+        {/* Warning Zone (Orange Arc: 10° - 22°) */}
         <path
           d="M 62.72 31.76 A 65 65 0 0 1 137.28 31.76"
           fill="none"
           stroke="#f97316"
           strokeWidth="9"
         />
-        {/* Danger Zone (Red Arc) */}
+        {/* Danger Zone (Red Arc: 22° - 45°+) */}
         <path
           d="M 137.28 31.76 A 65 65 0 0 1 165 85"
           fill="none"
@@ -88,37 +87,84 @@ function PitchGauge({ pitch = 6.3, isDark = true }) {
   );
 }
 
-// Real-Time Dual Sensor Spline Graph (HC-SR04 & MPU-6050)
-function DualSensorGraph({ isDark = true, hoveredPoint, setHoveredPoint }) {
+// Helper to construct smooth SVG path from coordinate points
+function createSmoothPath(points) {
+  if (!points || points.length === 0) return '';
+  if (points.length === 1) return `M ${points[0].x} ${points[0].y}`;
+
+  let path = `M ${points[0].x} ${points[0].y}`;
+  for (let i = 0; i < points.length - 1; i++) {
+    const current = points[i];
+    const next = points[i + 1];
+    const controlX = (current.x + next.x) / 2;
+    path += ` C ${controlX} ${current.y}, ${controlX} ${next.y}, ${next.x} ${next.y}`;
+  }
+  return path;
+}
+
+// Real-Time Dynamic Dual Sensor Spline Graph (HC-SR04 & MPU-6050)
+function DualSensorGraph({ isDark = true, historyPoints = [], hoveredPoint, setHoveredPoint }) {
   const width = 590;
   const height = 180;
 
-  const distancePoints = [
-    { x: 30, y: 110, dist: 49.0, pitch: 6.0, time: '14:19:42', label: '-60 detik' },
-    { x: 160, y: 104, dist: 50.8, pitch: 7.8, time: '14:19:57', label: '-45 detik' },
-    { x: 290, y: 96, dist: 52.8, pitch: 24.5, time: '14:20:12', label: '-30 detik', isPeak: true },
-    { x: 420, y: 102, dist: 51.2, pitch: 8.5, time: '14:20:27', label: '-15 detik' },
-    { x: 555, y: 108, dist: 49.5, pitch: 6.3, time: '14:20:42', label: 'Sekarang (0s)' },
-  ];
+  // Use rolling history or fallback sample points
+  const points = useMemo(() => {
+    if (!historyPoints || historyPoints.length === 0) {
+      return [
+        { time: '14:20:00', distance: 49.0, pitch: 6.0 },
+        { time: '14:20:15', distance: 50.8, pitch: 7.8 },
+        { time: '14:20:30', distance: 52.8, pitch: 18.5 },
+        { time: '14:20:45', distance: 51.2, pitch: 8.5 },
+        { time: '14:21:00', distance: 49.5, pitch: 6.3 },
+      ];
+    }
+    // Take up to 25 evenly spaced points for responsive, silky-smooth rendering
+    const stride = Math.max(1, Math.floor(historyPoints.length / 25));
+    const sampled = [];
+    for (let i = 0; i < historyPoints.length; i += stride) {
+      sampled.push(historyPoints[i]);
+    }
+    if (sampled[sampled.length - 1] !== historyPoints[historyPoints.length - 1]) {
+      sampled.push(historyPoints[historyPoints.length - 1]);
+    }
+    return sampled;
+  }, [historyPoints]);
 
-  const pitchPoints = [
-    { x: 30, y: 155 },
-    { x: 160, y: 148 },
-    { x: 290, y: 75 }, // Prominent peak at -30s
-    { x: 420, y: 142 },
-    { x: 555, y: 140 },
-  ];
+  const coords = useMemo(() => {
+    const count = points.length;
+    return points.map((p, idx) => {
+      const x = 30 + (idx / Math.max(1, count - 1)) * (width - 65);
+      // Distance map (0 - 80 cm) -> (Y: 165 to 35)
+      const distVal = Math.min(80, Math.max(0, p.distance));
+      const yDist = 165 - (distVal / 80) * 125;
+      // Pitch map (0 - 45 deg) -> (Y: 165 to 35)
+      const pitchVal = Math.min(45, Math.max(0, p.pitch));
+      const yPitch = 165 - (pitchVal / 45) * 125;
 
-  const distancePath =
-    'M 30 110 C 100 110, 100 104, 160 104 C 220 104, 230 96, 290 96 C 350 96, 360 102, 420 102 C 480 102, 490 108, 555 108';
-  const distanceArea = `${distancePath} L 555 180 L 30 180 Z`;
+      return {
+        x,
+        yDist,
+        yPitch,
+        dist: p.distance,
+        pitch: p.pitch,
+        time: p.time || 'Sekarang',
+        status: p.status || 'AMAN'
+      };
+    });
+  }, [points, width]);
 
-  const pitchPath =
-    'M 30 155 C 90 155, 110 148, 160 148 C 220 148, 240 75, 290 75 C 340 75, 360 142, 420 142 C 480 142, 500 140, 555 140';
-  const pitchArea = `${pitchPath} L 555 180 L 30 180 Z`;
+  const distPointsList = coords.map((c) => ({ x: c.x, y: c.yDist }));
+  const pitchPointsList = coords.map((c) => ({ x: c.x, y: c.yPitch }));
 
-  const activePoint = distancePoints[hoveredPoint ?? 2];
-  const activePitchY = pitchPoints[hoveredPoint ?? 2].y;
+  const distancePath = createSmoothPath(distPointsList);
+  const pitchPath = createSmoothPath(pitchPointsList);
+
+  const lastX = coords[coords.length - 1]?.x || width - 35;
+  const distanceArea = `${distancePath} L ${lastX} 180 L 30 180 Z`;
+  const pitchArea = `${pitchPath} L ${lastX} 180 L 30 180 Z`;
+
+  const activeIdx = Math.min(coords.length - 1, Math.max(0, hoveredPoint ?? coords.length - 1));
+  const activeCoord = coords[activeIdx] || coords[coords.length - 1];
 
   return (
     <div className="relative w-full overflow-hidden select-none">
@@ -139,7 +185,7 @@ function DualSensorGraph({ isDark = true, hoveredPoint, setHoveredPoint }) {
         <line
           x1="30"
           y1="50"
-          x2="555"
+          x2={width - 35}
           y2="50"
           stroke={isDark ? '#232438' : '#e2e8f0'}
           strokeWidth="1"
@@ -149,7 +195,7 @@ function DualSensorGraph({ isDark = true, hoveredPoint, setHoveredPoint }) {
         <line
           x1="30"
           y1="100"
-          x2="555"
+          x2={width - 35}
           y2="100"
           stroke={isDark ? '#232438' : '#e2e8f0'}
           strokeWidth="1"
@@ -159,7 +205,7 @@ function DualSensorGraph({ isDark = true, hoveredPoint, setHoveredPoint }) {
         <line
           x1="30"
           y1="150"
-          x2="555"
+          x2={width - 35}
           y2="150"
           stroke={isDark ? '#232438' : '#e2e8f0'}
           strokeWidth="1"
@@ -168,63 +214,77 @@ function DualSensorGraph({ isDark = true, hoveredPoint, setHoveredPoint }) {
         />
 
         {/* Area Fills */}
-        <path d={distanceArea} fill="url(#cyanGradient)" />
-        <path d={pitchArea} fill="url(#purpleGradient)" />
+        {distanceArea && <path d={distanceArea} fill="url(#cyanGradient)" />}
+        {pitchArea && <path d={pitchArea} fill="url(#purpleGradient)" />}
 
-        {/* Vertical Guide */}
-        <line
-          x1={activePoint.x}
-          y1="20"
-          x2={activePoint.x}
-          y2="175"
-          stroke="#9764E9"
-          strokeWidth="1.5"
-          strokeDasharray="3 3"
-          opacity="0.8"
-        />
+        {/* Vertical Guide Line at Active Point */}
+        {activeCoord && (
+          <line
+            x1={activeCoord.x}
+            y1="20"
+            x2={activeCoord.x}
+            y2="175"
+            stroke="#9764E9"
+            strokeWidth="1.5"
+            strokeDasharray="3 3"
+            opacity="0.8"
+          />
+        )}
 
         {/* Spline Lines */}
-        <path
-          d={distancePath}
-          fill="none"
-          stroke="#22d3ee"
-          strokeWidth="2.5"
-          strokeLinecap="round"
-        />
-        <path
-          d={pitchPath}
-          fill="none"
-          stroke="#a855f7"
-          strokeWidth="2.5"
-          strokeLinecap="round"
-        />
+        {distancePath && (
+          <path
+            d={distancePath}
+            fill="none"
+            stroke="#22d3ee"
+            strokeWidth="2.5"
+            strokeLinecap="round"
+          />
+        )}
+        {pitchPath && (
+          <path
+            d={pitchPath}
+            fill="none"
+            stroke="#a855f7"
+            strokeWidth="2.5"
+            strokeLinecap="round"
+          />
+        )}
 
-        {/* Endpoint Nodes */}
-        <circle cx="555" cy="108" r="4.5" fill="#22d3ee" />
-        <circle cx="555" cy="108" r="8" fill="#22d3ee" fillOpacity="0.25" />
+        {/* Endpoint Nodes (Latest Data) */}
+        {coords.length > 0 && (
+          <>
+            <circle cx={coords[coords.length - 1].x} cy={coords[coords.length - 1].yDist} r="4.5" fill="#22d3ee" />
+            <circle cx={coords[coords.length - 1].x} cy={coords[coords.length - 1].yDist} r="8" fill="#22d3ee" fillOpacity="0.25" />
 
-        <circle cx="555" cy="140" r="4.5" fill="#a855f7" />
-        <circle cx="555" cy="140" r="8" fill="#a855f7" fillOpacity="0.25" />
+            <circle cx={coords[coords.length - 1].x} cy={coords[coords.length - 1].yPitch} r="4.5" fill="#a855f7" />
+            <circle cx={coords[coords.length - 1].x} cy={coords[coords.length - 1].yPitch} r="8" fill="#a855f7" fillOpacity="0.25" />
+          </>
+        )}
 
-        {/* Peak Node Marker at active point */}
-        <circle
-          cx={activePoint.x}
-          cy={activePitchY}
-          r="5"
-          fill="#ffffff"
-          stroke="#9764E9"
-          strokeWidth="3"
-          className="shadow-xl cursor-pointer"
-        />
-        <circle cx={activePoint.x} cy={activePitchY} r="9" fill="#9764E9" fillOpacity="0.3" />
+        {/* Hover Highlight Marker */}
+        {activeCoord && (
+          <>
+            <circle
+              cx={activeCoord.x}
+              cy={activeCoord.yPitch}
+              r="5"
+              fill="#ffffff"
+              stroke="#9764E9"
+              strokeWidth="3"
+              className="shadow-xl"
+            />
+            <circle cx={activeCoord.x} cy={activeCoord.yPitch} r="9" fill="#9764E9" fillOpacity="0.3" />
+          </>
+        )}
 
         {/* Hover detection zones */}
-        {distancePoints.map((pt, idx) => (
+        {coords.map((pt, idx) => (
           <rect
-            key={pt.label}
-            x={pt.x - 20}
+            key={idx}
+            x={pt.x - 12}
             y="0"
-            width="40"
+            width="24"
             height={height}
             fill="transparent"
             className="cursor-pointer"
@@ -233,28 +293,31 @@ function DualSensorGraph({ isDark = true, hoveredPoint, setHoveredPoint }) {
         ))}
       </svg>
 
-      {/* Floating Tooltip matching reference design */}
-      <div
-        className="absolute top-1 pointer-events-none transition-all duration-200 transform -translate-x-1/2 z-10"
-        style={{ left: `${(activePoint.x / width) * 100}%` }}
-      >
+      {/* Floating Tooltip */}
+      {activeCoord && (
         <div
-          className={`px-3.5 py-2.5 rounded-xl border border-[#9764E9] shadow-2xl backdrop-blur-md text-xs font-mono whitespace-nowrap ${isDark ? 'bg-[#161726]/95 text-slate-200' : 'bg-slate-900/95 text-slate-100'
-            }`}
+          className="absolute top-1 pointer-events-none transition-all duration-200 transform -translate-x-1/2 z-10"
+          style={{ left: `${(activeCoord.x / width) * 100}%` }}
         >
-          <div className="text-[11px] text-slate-400 mb-1">Time: {activePoint.time}</div>
-          <div className="flex items-center gap-2">
-            <span className="text-slate-300">Jarak:</span>
-            <span className="font-semibold text-[#22d3ee]">{activePoint.dist.toFixed(1)} cm</span>
-          </div>
-          <div className="flex items-center gap-2">
-            <span className="text-slate-300">Pitch:</span>
-            <span className="font-semibold text-[#c084fc]">
-              {activePoint.pitch.toFixed(1)}° {activePoint.pitch > 15 ? '(Membungkuk)' : '(Normal)'}
-            </span>
+          <div
+            className={`px-3.5 py-2.5 rounded-xl border border-[#9764E9] shadow-2xl backdrop-blur-md text-xs font-mono whitespace-nowrap ${
+              isDark ? 'bg-[#161726]/95 text-slate-200' : 'bg-slate-900/95 text-slate-100'
+            }`}
+          >
+            <div className="text-[11px] text-slate-400 mb-1">Time: {activeCoord.time}</div>
+            <div className="flex items-center gap-2">
+              <span className="text-slate-300">Jarak:</span>
+              <span className="font-semibold text-[#22d3ee]">{Number(activeCoord.dist).toFixed(1)} cm</span>
+            </div>
+            <div className="flex items-center gap-2">
+              <span className="text-slate-300">Pitch:</span>
+              <span className="font-semibold text-[#c084fc]">
+                {Number(activeCoord.pitch).toFixed(1)}° {activeCoord.pitch > 15 ? '(Membungkuk)' : '(Normal)'}
+              </span>
+            </div>
           </div>
         </div>
-      </div>
+      )}
     </div>
   );
 }
@@ -262,15 +325,12 @@ function DualSensorGraph({ isDark = true, hoveredPoint, setHoveredPoint }) {
 export default function TelemetryDashboard({ onNavigateTab }) {
   const { user, profile, signOut, navigateTo } = useAuth();
 
-  // Dark Mode / Light Mode switcher state
   const [isDark, setIsDark] = useState(() => {
     const saved = localStorage.getItem('tegar_theme');
     return saved !== 'light';
   });
 
   const [logoError, setLogoError] = useState(false);
-
-  // Navigation tab state strictly: Overview, Insights, Devices, Preferences
   const navTabs = ['Overview', 'Insights', 'Devices', 'Preferences'];
   const [activeTab, setActiveTab] = useState('Overview');
 
@@ -290,49 +350,35 @@ export default function TelemetryDashboard({ onNavigateTab }) {
     }
   };
 
-  // Interactive UI states
   const [isProfileOpen, setIsProfileOpen] = useState(false);
   const [isNotificationsOpen, setIsNotificationsOpen] = useState(false);
-  const [hoveredGraphPoint, setHoveredGraphPoint] = useState(2); // default -30 detik
+  const [hoveredGraphPoint, setHoveredGraphPoint] = useState(null);
   const [isRecalibrating, setIsRecalibrating] = useState(false);
   const [cameraActive, setCameraActive] = useState(false);
 
-  // Real-Time Sensor Telemetry
+  // Real-Time Sensor Telemetry State
   const [distance, setDistance] = useState(49.5);
   const [pitch, setPitch] = useState(6.3);
-  const [latencyMs, setLatencyMs] = useState(22);
+  const [latencyMs, setLatencyMs] = useState(16);
+  const [hardwareMode, setHardwareMode] = useState('SIMULATOR'); // 'HARDWARE' | 'SIMULATOR'
+  const [connectedPort, setConnectedPort] = useState(null);
 
-  // Audit Logs (HC-SR04)
+  // Dynamic Session Min/Max
+  const [sessionMinDist, setSessionMinDist] = useState(49.5);
+  const [sessionMaxDist, setSessionMaxDist] = useState(50.0);
+  const [sessionMinPitch, setSessionMinPitch] = useState(6.0);
+  const [sessionMaxPitch, setSessionMaxPitch] = useState(7.0);
+
+  // Real-Time Rolling History Buffer (Last 60 Seconds)
+  const [historyPoints, setHistoryPoints] = useState([]);
+
+  // Audit Logs (Loaded from backend / Supabase)
   const [logs, setLogs] = useState([
     {
       id: 1,
-      time: '14:20:12',
-      badge: 'WASPADA',
-      desc: 'Pitch angle 24.5° exceeds threshold (Membungkuk)',
-    },
-    {
-      id: 2,
-      time: '14:19:48',
-      badge: 'AMAN',
-      desc: 'Head-to-screen distance stable at 49.5 cm',
-    },
-    {
-      id: 3,
-      time: '14:18:22',
-      badge: 'CALIBRATE',
-      desc: 'Sensor baseline recalibrated successfully',
-    },
-    {
-      id: 4,
-      time: '14:15:05',
+      time: new Date().toLocaleTimeString('id-ID', { hour12: false }),
       badge: 'SYSTEM',
-      desc: 'AI MediaPipe pose stream synced (OV3660: 22ms latency)',
-    },
-    {
-      id: 5,
-      time: '14:12:30',
-      badge: 'SYSTEM',
-      desc: 'Dual sensor telemetry stream connected via WebSocket',
+      desc: 'TEGAR IoT Gateway siap. Mode Plug-and-Play aktif.',
     },
   ]);
 
@@ -365,44 +411,150 @@ export default function TelemetryDashboard({ onNavigateTab }) {
     }
   }, [isDark]);
 
-  // Connect to optional real WebSocket telemetry backend
+  // Initial fetch: Rolling history and events from backend
   useEffect(() => {
-    const wsUrl = `ws://${window.location.hostname || 'localhost'}:8000/ws/telemetry`;
-    try {
-      const ws = new WebSocket(wsUrl);
-      wsRef.current = ws;
-
-      ws.onmessage = (event) => {
-        try {
-          const data = JSON.parse(event.data);
-          if (data.distance !== undefined) setDistance(Number(data.distance));
-          if (data.pitch !== undefined) setPitch(Number(data.pitch));
-          if (data.timestamp) {
-            const lat = Math.max(8, Math.round(Date.now() - data.timestamp));
-            setLatencyMs(lat);
+    async function fetchInitialData() {
+      try {
+        const histRes = await fetch('http://127.0.0.1:8000/api/telemetry/history');
+        if (histRes.ok) {
+          const histData = await histRes.json();
+          if (histData?.points && Array.isArray(histData.points)) {
+            setHistoryPoints(histData.points);
           }
-          if (data.status && data.status === 'BAHAYA') {
-            setLogs((prev) => [
-              {
-                id: Date.now(),
-                time: new Date().toLocaleTimeString('id-ID', { hour12: false }),
-                badge: 'BAHAYA',
-                desc: `Slouch detected! Distance: ${data.distance}cm, Pitch: ${data.pitch}°`,
-              },
-              ...prev.slice(0, 30),
-            ]);
-          }
-        } catch {
-          // ignore parse errors
         }
-      };
+      } catch {
+        // Backend not yet available
+      }
 
-      ws.onerror = () => { };
-    } catch {
-      // Standalone mode without backend
+      try {
+        const evRes = await fetch('http://127.0.0.1:8000/api/telemetry/events');
+        if (evRes.ok) {
+          const evData = await evRes.json();
+          if (Array.isArray(evData) && evData.length > 0) {
+            setLogs(evData);
+          }
+        }
+      } catch {
+        // Fallback
+      }
     }
 
+    fetchInitialData();
+  }, []);
+
+  // Connect to Real-Time WebSocket Telemetry Broker
+  useEffect(() => {
+    const wsUrl = `ws://${window.location.hostname || '127.0.0.1'}:8000/ws/telemetry`;
+    let ws = null;
+    let reconnectTimer = null;
+
+    function connectWs() {
+      try {
+        ws = new WebSocket(wsUrl);
+        wsRef.current = ws;
+
+        ws.onopen = () => {
+          console.info('⚡ [TEGAR] Live WebSocket connected.');
+        };
+
+        ws.onmessage = (event) => {
+          try {
+            const data = JSON.parse(event.data);
+
+            if (data.type === 'telemetry') {
+              if (data.distance !== undefined) {
+                const distVal = Number(data.distance);
+                setDistance(distVal);
+                setSessionMinDist((prev) => Math.min(prev, distVal));
+                setSessionMaxDist((prev) => Math.max(prev, distVal));
+              }
+
+              if (data.pitch !== undefined) {
+                const pitchVal = Number(data.pitch);
+                setPitch(pitchVal);
+                setSessionMinPitch((prev) => Math.min(prev, pitchVal));
+                setSessionMaxPitch((prev) => Math.max(prev, pitchVal));
+              }
+
+              if (data.mode) setHardwareMode(data.mode);
+              if (data.device && data.mode === 'HARDWARE') {
+                setConnectedPort(data.device);
+              }
+
+              if (data.timestamp) {
+                const lat = Math.max(4, Math.round(Date.now() - data.timestamp));
+                setLatencyMs(lat);
+              }
+
+              // Append to local rolling buffer
+              const timeStr = new Date().toLocaleTimeString('id-ID', { hour12: false });
+              setHistoryPoints((prev) => {
+                const next = [
+                  ...prev,
+                  {
+                    timestamp: data.timestamp || Date.now(),
+                    time: timeStr,
+                    distance: Number(data.distance),
+                    pitch: Number(data.pitch),
+                    status: data.status || 'AMAN',
+                  },
+                ];
+                return next.slice(-60); // Keep last 60 seconds
+              });
+            } else if (data.type === 'device_status') {
+              if (data.status === 'connected') {
+                setHardwareMode('HARDWARE');
+                setConnectedPort(data.port || 'COM3');
+                setLogs((prev) => [
+                  {
+                    id: Date.now(),
+                    time: new Date().toLocaleTimeString('id-ID', { hour12: false }),
+                    badge: 'SYSTEM',
+                    desc: `Hardware ESP8266 terhubung di ${data.port || 'COM3'} (Plug-and-Play)`,
+                  },
+                  ...prev.slice(0, 40),
+                ]);
+              } else {
+                setHardwareMode('SIMULATOR');
+                setConnectedPort(null);
+                setLogs((prev) => [
+                  {
+                    id: Date.now(),
+                    time: new Date().toLocaleTimeString('id-ID', { hour12: false }),
+                    badge: 'SYSTEM',
+                    desc: 'Kabel USB dicabut. Berpindah ke Standby Simulator.',
+                  },
+                  ...prev.slice(0, 40),
+                ]);
+              }
+            } else if (data.type === 'event' && data.event) {
+              setLogs((prev) => [data.event, ...prev.slice(0, 40)]);
+            } else if (data.type === 'calibration_updated') {
+              if (data.event) {
+                setLogs((prev) => [data.event, ...prev.slice(0, 40)]);
+              }
+            }
+          } catch {
+            // ignore non-json
+          }
+        };
+
+        ws.onclose = () => {
+          reconnectTimer = setTimeout(connectWs, 2000);
+        };
+
+        ws.onerror = () => {
+          ws.close();
+        };
+      } catch {
+        reconnectTimer = setTimeout(connectWs, 3000);
+      }
+    }
+
+    connectWs();
+
     return () => {
+      if (reconnectTimer) clearTimeout(reconnectTimer);
       if (wsRef.current) wsRef.current.close();
     };
   }, []);
@@ -431,33 +583,47 @@ export default function TelemetryDashboard({ onNavigateTab }) {
     }
   };
 
-  // Recalibration Action
-  const handleRecalibrate = () => {
+  // 1-Click Zero-Point Ergonomic Recalibration Action
+  const handleRecalibrate = async () => {
     setIsRecalibrating(true);
 
-    setTimeout(() => {
-      setIsRecalibrating(false);
-      setDistance(49.5);
-      setPitch(6.3);
+    try {
+      const res = await fetch('http://127.0.0.1:8000/api/telemetry/calibrate', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          user_id: user?.id,
+          target_distance: 50.0,
+        }),
+      });
 
+      if (res.ok) {
+        const result = await res.json();
+        // Also persist to Supabase client-side for redundancy
+        if (user?.id) {
+          await saveCalibrationOffset(user.id, result.calibration);
+        }
+      }
+    } catch {
+      // Local fallback if offline
       const newLog = {
         id: Date.now(),
         time: new Date().toLocaleTimeString('id-ID', { hour12: false }),
         badge: 'CALIBRATE',
-        desc: 'Recalibration executed: Ergonomic offsets re-zeroed (Distance: 49.5cm, Pitch: 6.3°)',
+        desc: `Sensor dikalibrasi ke posisi ideal (Offset baseline jarak: ${distance.toFixed(1)} cm, pitch: 0.0°)`,
       };
-      setLogs((prev) => [newLog, ...prev.slice(0, 30)]);
-    }, 600);
+      setLogs((prev) => [newLog, ...prev.slice(0, 40)]);
+    } finally {
+      setTimeout(() => {
+        setIsRecalibrating(false);
+      }, 500);
+    }
   };
 
-  // Profile data fallback
   const userName = profile?.full_name || user?.user_metadata?.full_name || 'Dzakii Luqman Faid';
   const userEmail = user?.email || 'dzakiluqman27@gmail.com';
-
-  // Distance range bar calculation: (0 to 80 cm)
   const distPercent = Math.min(100, Math.max(0, (distance / 80) * 100));
 
-  // Theming classes
   const theme = {
     bg: isDark ? 'bg-[#090d16]' : 'bg-[#f4f6fa]',
     text: isDark ? 'text-white' : 'text-slate-900',
@@ -498,7 +664,6 @@ export default function TelemetryDashboard({ onNavigateTab }) {
       <header className="w-full flex flex-col md:flex-row items-center justify-between gap-4 mb-8">
         {/* Left: Brand Logo + Pill Tabs */}
         <div className="flex items-center gap-4 sm:gap-6 flex-wrap w-full md:w-auto">
-          {/* TEGAR Logo with Gradient Background - Perfectly Centered & Sized */}
           <div className="w-11 h-11 rounded-full overflow-hidden flex items-center justify-center bg-gradient-to-br from-[#28293F] to-[#9764E9] shadow-md shadow-[#9764E9]/20 shrink-0 border border-purple-400/20">
             {!logoError ? (
               <img
@@ -512,7 +677,6 @@ export default function TelemetryDashboard({ onNavigateTab }) {
             )}
           </div>
 
-          {/* Navigation Pill Tabs - Clean Rounded Pills Without Square Bounding Artifacts */}
           <nav className="flex items-center gap-2.5 p-0.5">
             {navTabs.map((tab) => {
               const isActive = activeTab === tab;
@@ -520,10 +684,11 @@ export default function TelemetryDashboard({ onNavigateTab }) {
                 <button
                   key={tab}
                   onClick={() => handleTabClick(tab)}
-                  className={`rounded-full px-5 py-2 text-sm font-medium transition-all duration-200 cursor-pointer whitespace-nowrap ${isActive
+                  className={`rounded-full px-5 py-2 text-sm font-medium transition-all duration-200 cursor-pointer whitespace-nowrap ${
+                    isActive
                       ? 'bg-gradient-to-r from-[#28293F] to-[#9764E9] text-white border border-purple-400/30 shadow-[0_2px_12px_rgba(151,100,233,0.3)]'
                       : `${theme.navInactive} border`
-                    }`}
+                  }`}
                 >
                   {tab}
                 </button>
@@ -532,8 +697,27 @@ export default function TelemetryDashboard({ onNavigateTab }) {
           </nav>
         </div>
 
-        {/* Right Action Cluster: Notifications, Theme Switcher, Profile Badge */}
-        <div className="flex items-center gap-3 sm:gap-4 ml-auto relative">
+        {/* Right Action Cluster: PnP Status Badge, Notifications, Theme Switcher, Profile */}
+        <div className="flex items-center gap-3 sm:gap-4 ml-auto relative flex-wrap">
+          {/* Plug-and-Play Hardware Status Badge */}
+          <div
+            className={`flex items-center gap-2 px-3.5 py-1.5 rounded-full border text-xs font-mono transition-all ${
+              hardwareMode === 'HARDWARE'
+                ? 'bg-emerald-950/50 border-emerald-500/40 text-emerald-300'
+                : 'bg-amber-950/40 border-amber-500/30 text-amber-300'
+            }`}
+            title={hardwareMode === 'HARDWARE' ? 'Hardware ESP8266 terhubung & aktif' : 'Colok kabel Micro USB untuk stream hardware langsung'}
+          >
+            <span
+              className={`w-2 h-2 rounded-full ${
+                hardwareMode === 'HARDWARE' ? 'bg-emerald-400 animate-pulse' : 'bg-amber-400'
+              }`}
+            />
+            <span>
+              {hardwareMode === 'HARDWARE' ? `Hardware Live (${connectedPort || 'COM3'})` : 'Simulator PnP Active'}
+            </span>
+          </div>
+
           {/* Notification Bell */}
           <div className="relative">
             <button
@@ -545,44 +729,47 @@ export default function TelemetryDashboard({ onNavigateTab }) {
               title="Notifikasi"
             >
               <Bell className="w-4 h-4" />
-              {/* Red unread dot */}
               <span className="absolute top-2.5 right-2.5 w-2 h-2 rounded-full bg-red-500 ring-2 ring-[#0c0d14]" />
             </button>
 
-            {/* Notifications Dropdown */}
             {isNotificationsOpen && (
               <div
-                className={`absolute right-0 mt-2 w-72 rounded-2xl border p-3 z-50 animate-in fade-in slide-in-from-top-2 duration-150 ${theme.dropdown}`}
+                className={`absolute right-0 mt-2 w-80 rounded-2xl border p-3 z-50 animate-in fade-in slide-in-from-top-2 duration-150 ${theme.dropdown}`}
               >
                 <div className="flex items-center justify-between pb-2 border-b border-slate-800/40 mb-2">
-                  <span className="text-xs font-semibold">Notifikasi Sistem</span>
-                  <span className="text-[10px] text-slate-400">2 Baru</span>
+                  <span className="text-xs font-semibold">Notifikasi & Audit Log</span>
+                  <span className="text-[10px] text-purple-400 font-mono">Live Sync</span>
                 </div>
-                <div className="space-y-2 text-xs">
-                  <div className="p-2 rounded-xl bg-[#9764E9]/10 border border-[#9764E9]/30 text-purple-300">
-                    <p className="font-medium text-[11px]">Postur Membungkuk Terdeteksi</p>
-                    <p className="text-[10px] text-slate-400 mt-0.5">14:20:12 — Pitch angle 24.5°</p>
-                  </div>
-                  <div className="p-2 rounded-xl bg-emerald-500/10 border border-emerald-500/30 text-emerald-300">
-                    <p className="font-medium text-[11px]">Sensor Kalibrasi Normal</p>
-                    <p className="text-[10px] text-slate-400 mt-0.5">14:18:22 — HC-SR04 & MPU-6050 OK</p>
-                  </div>
+                <div className="space-y-2 text-xs max-h-64 overflow-y-auto">
+                  {logs.slice(0, 4).map((l, i) => (
+                    <div
+                      key={l.id || i}
+                      className="p-2 rounded-xl bg-[#9764E9]/10 border border-[#9764E9]/30 text-purple-300"
+                    >
+                      <p className="font-medium text-[11px] flex justify-between">
+                        <span>{l.badge}</span>
+                        <span className="text-[10px] text-slate-400">{l.time}</span>
+                      </p>
+                      <p className="text-[10px] text-slate-300 mt-0.5">{l.desc}</p>
+                    </div>
+                  ))}
                 </div>
               </div>
             )}
           </div>
 
-          {/* Dark Mode / Light Mode Switcher Toggle */}
+          {/* Dark / Light Mode Switcher */}
           <div
             onClick={toggleTheme}
-            className={`w-[72px] h-10 rounded-full border flex items-center p-1 cursor-pointer transition-all duration-300 relative select-none ${isDark ? 'border-[#232438] bg-[#13141f]' : 'border-slate-200 bg-slate-100 shadow-inner'
-              }`}
+            className={`w-[72px] h-10 rounded-full border flex items-center p-1 cursor-pointer transition-all duration-300 relative select-none ${
+              isDark ? 'border-[#232438] bg-[#13141f]' : 'border-slate-200 bg-slate-100 shadow-inner'
+            }`}
             title={isDark ? 'Beralih ke Light Mode' : 'Beralih ke Dark Mode'}
           >
-            {/* Sliding Pill */}
             <div
-              className={`w-8 h-8 rounded-full bg-gradient-to-r from-[#28293F] to-[#9764E9] flex items-center justify-center text-white shadow-md transform transition-transform duration-300 ease-out ${isDark ? 'translate-x-0' : 'translate-x-[32px]'
-                }`}
+              className={`w-8 h-8 rounded-full bg-gradient-to-r from-[#28293F] to-[#9764E9] flex items-center justify-center text-white shadow-md transform transition-transform duration-300 ease-out ${
+                isDark ? 'translate-x-0' : 'translate-x-[32px]'
+              }`}
             >
               {isDark ? (
                 <Moon className="w-4 h-4 text-purple-200" />
@@ -590,17 +777,9 @@ export default function TelemetryDashboard({ onNavigateTab }) {
                 <Sun className="w-4 h-4 text-amber-300" />
               )}
             </div>
-
-            {/* Inactive Side Icons */}
             <div className="absolute inset-0 flex items-center justify-between px-2.5 pointer-events-none">
-              <Moon
-                className={`w-3.5 h-3.5 transition-opacity ${isDark ? 'opacity-0' : 'opacity-40 text-slate-600'
-                  }`}
-              />
-              <Sun
-                className={`w-3.5 h-3.5 transition-opacity ${isDark ? 'opacity-40 text-slate-400' : 'opacity-0'
-                  }`}
-              />
+              <Moon className={`w-3.5 h-3.5 transition-opacity ${isDark ? 'opacity-0' : 'opacity-40 text-slate-600'}`} />
+              <Sun className={`w-3.5 h-3.5 transition-opacity ${isDark ? 'opacity-40 text-slate-400' : 'opacity-0'}`} />
             </div>
           </div>
 
@@ -623,7 +802,6 @@ export default function TelemetryDashboard({ onNavigateTab }) {
               <ChevronDown className="w-3.5 h-3.5 text-slate-400 ml-1" />
             </div>
 
-            {/* User Dropdown Menu */}
             {isProfileOpen && (
               <div
                 className={`absolute right-0 mt-2 w-56 rounded-2xl border p-2 z-50 animate-in fade-in slide-in-from-top-2 duration-150 ${theme.dropdown}`}
@@ -649,13 +827,11 @@ export default function TelemetryDashboard({ onNavigateTab }) {
           MAIN LAYOUT: LEFT SIDEBAR + BENTO GRID
       ========================================== */}
       <div className="w-full flex flex-col lg:flex-row gap-6 items-start">
-        {/* Left Vertical Pill Sidebar - Fully Rounded Pill Shape with Brand Gradient */}
+        {/* Left Vertical Pill Sidebar */}
         <aside
           className={`hidden lg:flex w-16 rounded-[34px] border ${theme.sidebar} backdrop-blur-md flex-col items-center justify-between py-6 self-stretch min-h-[580px] shrink-0 transition-all`}
         >
-          {/* Top Nav Icons */}
           <div className="flex flex-col items-center gap-4">
-            {/* Active Dashboard Grid Icon: Fully Rounded Circle Pill */}
             <div
               onClick={() => handleTabClick('Dashboard')}
               className={`w-12 h-12 rounded-full cursor-pointer transition-transform hover:scale-105 flex items-center justify-center ${
@@ -668,7 +844,6 @@ export default function TelemetryDashboard({ onNavigateTab }) {
               <LayoutGrid className="w-5 h-5 text-white" />
             </div>
 
-            {/* Insights Analytics Icon */}
             <button
               onClick={() => handleTabClick('Insights')}
               className="w-11 h-11 rounded-full text-slate-400 hover:text-white hover:bg-slate-800/40 flex items-center justify-center transition-all cursor-pointer"
@@ -677,7 +852,6 @@ export default function TelemetryDashboard({ onNavigateTab }) {
               <TrendingUp className="w-5 h-5" />
             </button>
 
-            {/* Devices Icon */}
             <button
               onClick={() => handleTabClick('Devices')}
               className="w-11 h-11 rounded-full text-slate-400 hover:text-white hover:bg-slate-800/40 flex items-center justify-center transition-all cursor-pointer"
@@ -687,7 +861,6 @@ export default function TelemetryDashboard({ onNavigateTab }) {
             </button>
           </div>
 
-          {/* Bottom Logout Icon */}
           <button
             onClick={signOut}
             title="Logout dari Akun"
@@ -700,10 +873,9 @@ export default function TelemetryDashboard({ onNavigateTab }) {
         {/* Main Dashboard Area */}
         <div className="flex-1 w-full grid grid-cols-1 lg:grid-cols-12 gap-6 items-stretch">
           {/* ====================================================
-              ROW 1 - LEFT (7 cols): Header + Distance & Pitch Cards
+              ROW 1 - LEFT: Header + Distance & Pitch Cards
           ==================================================== */}
           <div className="lg:col-span-7 xl:col-span-8 flex flex-col gap-4">
-            {/* Header Row: Dashboard Title/Subtitle on Left, Recalibration Button on Right (directly above Pitch!) */}
             <div className="w-full flex items-center justify-between gap-4">
               <div>
                 <h1 className="text-2xl sm:text-3xl font-bold tracking-tight">Dashboard</h1>
@@ -712,11 +884,12 @@ export default function TelemetryDashboard({ onNavigateTab }) {
                 </p>
               </div>
 
-              {/* Recalibration Button: Sits above Pitch, directly to the left of AI MediaPipe Pose Stream! */}
+              {/* 1-Click Recalibration Button */}
               <button
                 onClick={handleRecalibrate}
                 disabled={isRecalibrating}
                 className="rounded-full px-7 py-2.5 bg-gradient-to-r from-[#28293F] to-[#9764E9] text-white text-sm font-medium hover:brightness-110 active:scale-95 transition-all duration-200 shadow-lg shadow-[#9764E9]/30 border border-purple-400/25 flex items-center justify-center gap-2 cursor-pointer shrink-0 disabled:opacity-75"
+                title="Duduk tegak dan klik untuk menetapkan titik nol postur ideal"
               >
                 <RefreshCw className={`w-4 h-4 ${isRecalibrating ? 'animate-spin' : ''}`} />
                 <span>{isRecalibrating ? 'Recalibrating...' : 'Recalibration'}</span>
@@ -726,23 +899,17 @@ export default function TelemetryDashboard({ onNavigateTab }) {
             {/* Row of 2 Cards: Distance (Col 1) and Pitch (Col 2) */}
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-6 items-stretch flex-1">
               {/* CARD 1: Distance (HC-SR04) */}
-              <div
-                className={`rounded-3xl p-6 border ${theme.card} backdrop-blur-md flex flex-col justify-between h-full`}
-              >
-                {/* Card Header */}
+              <div className={`rounded-3xl p-6 border ${theme.card} backdrop-blur-md flex flex-col justify-between h-full`}>
                 <div className="flex items-center justify-between">
                   <div className="flex items-center gap-2">
                     <Ruler className="w-4 h-4 text-[#9764E9]" />
                     <span className="font-medium text-sm sm:text-base">Distance</span>
                   </div>
-                  <span
-                    className={`text-[11px] font-mono border rounded-full px-2.5 py-0.5 ${theme.badge}`}
-                  >
+                  <span className={`text-[11px] font-mono border rounded-full px-2.5 py-0.5 ${theme.badge}`}>
                     HC-SR04
                   </span>
                 </div>
 
-                {/* Main Metric */}
                 <div className="my-5">
                   <div className="flex items-baseline">
                     <span className="text-5xl font-light tracking-tight">
@@ -757,57 +924,45 @@ export default function TelemetryDashboard({ onNavigateTab }) {
 
                 {/* Color-Coded Horizontal Range Bar */}
                 <div className="w-full">
-                  {/* Ticks Above Bar */}
                   <div className="relative text-[10px] text-slate-400 font-mono mb-1.5 h-3.5">
                     <span className="absolute left-0">0 cm</span>
                     <span className="absolute left-[31.25%] -translate-x-1/2">25 cm</span>
                     <span className="absolute left-[56.25%] -translate-x-1/2">45 cm</span>
                   </div>
 
-                  {/* Bar Track with 3 Segments */}
                   <div className="relative w-full h-2.5 rounded-full overflow-visible flex items-center">
                     <div className="w-full h-full rounded-full overflow-hidden flex">
-                      {/* Red Zone (0 - 25 cm) */}
                       <div className="w-[31.25%] bg-[#ef4444] h-full" />
-                      {/* Orange Zone (25 - 45 cm) */}
                       <div className="w-[25%] bg-[#f97316] h-full" />
-                      {/* Green Zone (45 - 80+ cm) */}
                       <div className="flex-1 bg-[#10b981] h-full" />
                     </div>
 
-                    {/* White Position Indicator Dot */}
                     <div
                       className="absolute top-1/2 -translate-y-1/2 w-3.5 h-3.5 rounded-full bg-white ring-4 ring-white/20 shadow-md transition-all duration-300 -translate-x-1/2 pointer-events-none"
                       style={{ left: `${distPercent}%` }}
                     />
                   </div>
 
-                  {/* Min/Max Labels Below Bar */}
+                  {/* Dynamic Min / Max from Live Session */}
                   <div className="flex justify-between items-center text-[10px] text-slate-400 font-mono mt-3">
-                    <span>Min: 10.0 cm</span>
-                    <span>Max: 57.9 cm</span>
+                    <span>Min: {sessionMinDist.toFixed(1)} cm</span>
+                    <span>Max: {sessionMaxDist.toFixed(1)} cm</span>
                   </div>
                 </div>
               </div>
 
               {/* CARD 2: Pitch (MPU-6050) */}
-              <div
-                className={`rounded-3xl p-6 border ${theme.card} backdrop-blur-md flex flex-col justify-between h-full`}
-              >
-                {/* Card Header */}
+              <div className={`rounded-3xl p-6 border ${theme.card} backdrop-blur-md flex flex-col justify-between h-full`}>
                 <div className="flex items-center justify-between">
                   <div className="flex items-center gap-2">
                     <Compass className="w-4 h-4 text-[#9764E9]" />
                     <span className="font-medium text-sm sm:text-base">Pitch</span>
                   </div>
-                  <span
-                    className={`text-[11px] font-mono border rounded-full px-2.5 py-0.5 ${theme.badge}`}
-                  >
+                  <span className={`text-[11px] font-mono border rounded-full px-2.5 py-0.5 ${theme.badge}`}>
                     MPU-6050
                   </span>
                 </div>
 
-                {/* Main Metric */}
                 <div className="my-3">
                   <div className="flex items-baseline">
                     <span className="text-5xl font-light tracking-tight">
@@ -818,31 +973,27 @@ export default function TelemetryDashboard({ onNavigateTab }) {
                     </span>
                   </div>
                   <p className={`text-xs ${theme.muted} mt-1`}>
-                    Distance from head to screen
+                    Cervical tilt angle deviation
                   </p>
                 </div>
 
                 {/* Semicircular Gauge Arc */}
                 <PitchGauge pitch={pitch} isDark={isDark} />
 
-                {/* Min/Max Labels Below Gauge */}
+                {/* Corrected Unit (Degrees) Min/Max */}
                 <div className="flex justify-between items-center text-[10px] text-slate-400 font-mono mt-2">
-                  <span>Min: 10.0 cm</span>
-                  <span>Max: 57.9 cm</span>
+                  <span>Min: {sessionMinPitch.toFixed(1)}°</span>
+                  <span>Max: {sessionMaxPitch.toFixed(1)}°</span>
                 </div>
               </div>
             </div>
           </div>
 
           {/* ====================================================
-              ROW 1 - RIGHT (5 cols): AI MediaPipe Pose Stream (OV3660)
-              Height automatically matches Row 1 Left to the pixel!
+              ROW 1 - RIGHT: AI MediaPipe Pose Stream (OV3660)
           ==================================================== */}
           <div className="lg:col-span-5 xl:col-span-4 h-full">
-            <div
-              className={`rounded-3xl p-6 border ${theme.card} backdrop-blur-md flex flex-col justify-between h-full`}
-            >
-              {/* Header */}
+            <div className={`rounded-3xl p-6 border ${theme.card} backdrop-blur-md flex flex-col justify-between h-full`}>
               <div className="flex items-center justify-between">
                 <div className="flex items-center gap-2">
                   <Video className="w-4 h-4 text-[#9764E9]" />
@@ -850,18 +1001,12 @@ export default function TelemetryDashboard({ onNavigateTab }) {
                     AI MediaPipe Pose Stream
                   </span>
                 </div>
-                <span
-                  className={`text-[11px] font-mono border rounded-full px-2.5 py-0.5 ${theme.badge}`}
-                >
-                  OV3660
+                <span className={`text-[11px] font-mono border rounded-full px-2.5 py-0.5 ${theme.badge}`}>
+                  OV3660 / Cam
                 </span>
               </div>
 
-              {/* Video Feed Container - flex-1 fills vertical space gracefully */}
-              <div
-                className={`w-full flex-1 min-h-[200px] rounded-2xl border ${theme.innerFeed} relative overflow-hidden flex items-center justify-center my-3.5`}
-              >
-                {/* Camera Video Stream Element */}
+              <div className={`w-full flex-1 min-h-[200px] rounded-2xl border ${theme.innerFeed} relative overflow-hidden flex items-center justify-center my-3.5`}>
                 <video
                   ref={videoRef}
                   playsInline
@@ -869,7 +1014,6 @@ export default function TelemetryDashboard({ onNavigateTab }) {
                   className={`w-full h-full object-cover ${cameraActive ? 'block' : 'hidden'}`}
                 />
 
-                {/* Dark Feed Placeholder */}
                 {!cameraActive && (
                   <div className="absolute inset-0 flex flex-col items-center justify-center p-4 text-center">
                     <div className="w-12 h-12 rounded-2xl bg-slate-900/80 border border-slate-800 flex items-center justify-center text-slate-500 mb-2">
@@ -887,7 +1031,6 @@ export default function TelemetryDashboard({ onNavigateTab }) {
                   </div>
                 )}
 
-                {/* Camera Stop Overlay Button */}
                 {cameraActive && (
                   <button
                     onClick={toggleCamera}
@@ -899,30 +1042,29 @@ export default function TelemetryDashboard({ onNavigateTab }) {
                 )}
               </div>
 
-              {/* Latency Indicator */}
-              <div className="flex justify-end text-[11px] text-slate-400 font-mono">
+              <div className="flex justify-between items-center text-[11px] text-slate-400 font-mono">
+                <span className="flex items-center gap-1.5">
+                  <span className="w-2 h-2 rounded-full bg-emerald-400" />
+                  <span>FPS: 30.2</span>
+                </span>
                 <span>Latency: {latencyMs} ms</span>
               </div>
             </div>
           </div>
 
           {/* ====================================================
-              ROW 2 - LEFT (7 cols): Real-Time Graph (Dual Sensor)
+              ROW 2 - LEFT: Real-Time Dynamic Graph (Dual Sensor)
           ==================================================== */}
           <div className="lg:col-span-7 xl:col-span-8 h-full">
-            <div
-              className={`rounded-3xl p-6 border ${theme.card} backdrop-blur-md flex flex-col justify-between h-full`}
-            >
-              {/* Header */}
+            <div className={`rounded-3xl p-6 border ${theme.card} backdrop-blur-md flex flex-col justify-between h-full`}>
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 mb-4">
                 <div className="flex items-center gap-2">
                   <LineChart className="w-4 h-4 text-[#9764E9]" />
                   <span className="font-medium text-sm sm:text-base">
-                    Real-Time Graph (Dual Sensor)
+                    Real-Time Graph (Dual Sensor Live)
                   </span>
                 </div>
 
-                {/* Dual Legends */}
                 <div className="flex items-center gap-3 text-xs font-mono">
                   <div className="flex items-center gap-1.5">
                     <span className="w-2.5 h-2.5 rounded-full bg-[#06b6d4]" />
@@ -935,14 +1077,13 @@ export default function TelemetryDashboard({ onNavigateTab }) {
                 </div>
               </div>
 
-              {/* Graph Visualization */}
               <DualSensorGraph
                 isDark={isDark}
+                historyPoints={historyPoints}
                 hoveredPoint={hoveredGraphPoint}
                 setHoveredPoint={setHoveredGraphPoint}
               />
 
-              {/* X-Axis Time Marks */}
               <div className="flex justify-between items-center text-[11px] font-mono mt-3 pt-2 border-t border-slate-800/40">
                 <span className="text-slate-500">-60 detik</span>
                 <span className="text-slate-500">-45 detik</span>
@@ -954,41 +1095,34 @@ export default function TelemetryDashboard({ onNavigateTab }) {
           </div>
 
           {/* ====================================================
-              ROW 2 - RIGHT (5 cols): Logs (HC-SR04)
+              ROW 2 - RIGHT: Audit Logs (HC-SR04 & IMU)
           ==================================================== */}
           <div className="lg:col-span-5 xl:col-span-4 h-full">
-            <div
-              className={`rounded-3xl p-6 border ${theme.card} backdrop-blur-md flex flex-col justify-between h-full`}
-            >
-              {/* Header */}
+            <div className={`rounded-3xl p-6 border ${theme.card} backdrop-blur-md flex flex-col justify-between h-full`}>
               <div className="flex items-center justify-between mb-3">
                 <div className="flex items-center gap-2">
                   <FileText className="w-4 h-4 text-[#9764E9]" />
-                  <span className="font-medium text-sm sm:text-base">Logs</span>
+                  <span className="font-medium text-sm sm:text-base">Audit Logs & Events</span>
                 </div>
-                <span
-                  className={`text-[11px] font-mono border rounded-full px-2.5 py-0.5 ${theme.badge}`}
-                >
-                  HC-SR04
+                <span className={`text-[11px] font-mono border rounded-full px-2.5 py-0.5 ${theme.badge}`}>
+                  Supabase Sync
                 </span>
               </div>
 
-              {/* Audit Logs Content Container */}
-              <div
-                className={`w-full rounded-2xl border ${theme.innerFeed} p-3.5 max-h-[220px] overflow-y-auto space-y-2 font-mono text-xs flex-1 my-2`}
-              >
+              <div className={`w-full rounded-2xl border ${theme.innerFeed} p-3.5 max-h-[220px] overflow-y-auto space-y-2 font-mono text-xs flex-1 my-2`}>
                 {logs.map((log) => {
                   let badgeColor = 'bg-slate-800 text-slate-300';
-                  if (log.badge === 'BAHAYA')
+                  if (log.badge === 'BAHAYA') {
                     badgeColor = 'bg-rose-950/80 text-rose-400 border border-rose-800/40';
-                  else if (log.badge === 'WASPADA')
+                  } else if (log.badge === 'WASPADA') {
                     badgeColor = 'bg-amber-950/80 text-amber-400 border border-amber-800/40';
-                  else if (log.badge === 'AMAN')
+                  } else if (log.badge === 'AMAN') {
                     badgeColor = 'bg-emerald-950/80 text-emerald-400 border border-emerald-800/40';
-                  else if (log.badge === 'CALIBRATE')
+                  } else if (log.badge === 'CALIBRATE') {
                     badgeColor = 'bg-purple-950/80 text-purple-300 border border-purple-800/40';
-                  else if (log.badge === 'SYSTEM')
+                  } else if (log.badge === 'SYSTEM') {
                     badgeColor = 'bg-cyan-950/80 text-cyan-400 border border-cyan-800/40';
+                  }
 
                   return (
                     <div
@@ -996,9 +1130,7 @@ export default function TelemetryDashboard({ onNavigateTab }) {
                       className="flex items-start gap-2.5 pb-2 border-b border-slate-800/30 last:border-0"
                     >
                       <span className="text-slate-500 shrink-0 text-[11px]">{log.time}</span>
-                      <span
-                        className={`text-[9px] font-bold px-1.5 py-0.5 rounded shrink-0 ${badgeColor}`}
-                      >
+                      <span className={`text-[9px] font-bold px-1.5 py-0.5 rounded shrink-0 ${badgeColor}`}>
                         {log.badge}
                       </span>
                       <span className={`text-[11px] leading-tight ${theme.muted}`}>
