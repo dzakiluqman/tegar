@@ -104,8 +104,32 @@ function createSmoothPath(points) {
 
 // Real-Time Dynamic Dual Sensor Spline Graph (HC-SR04 & MPU-6050)
 function DualSensorGraph({ isDark = true, historyPoints = [], hoveredPoint, setHoveredPoint }) {
-  const width = 590;
+  const containerRef = useRef(null);
+  const [containerWidth, setContainerWidth] = useState(600);
   const height = 180;
+
+  useEffect(() => {
+    if (!containerRef.current) return;
+
+    const updateWidth = () => {
+      if (containerRef.current) {
+        const w = containerRef.current.clientWidth;
+        if (w > 0) setContainerWidth(w);
+      }
+    };
+
+    updateWidth();
+
+    const ro = new ResizeObserver((entries) => {
+      for (const entry of entries) {
+        const w = entry.contentRect.width;
+        if (w > 0) setContainerWidth(w);
+      }
+    });
+
+    ro.observe(containerRef.current);
+    return () => ro.disconnect();
+  }, []);
 
   // Use rolling history or fallback sample points
   const points = useMemo(() => {
@@ -130,16 +154,19 @@ function DualSensorGraph({ isDark = true, historyPoints = [], hoveredPoint, setH
     return sampled;
   }, [historyPoints]);
 
+  const paddingX = 14; // Subtle margin so endpoint circles (radius 8px) sit cleanly
+  const availableWidth = Math.max(80, containerWidth - paddingX * 2);
+
   const coords = useMemo(() => {
     const count = points.length;
     return points.map((p, idx) => {
-      const x = 30 + (idx / Math.max(1, count - 1)) * (width - 65);
-      // Distance map (0 - 80 cm) -> (Y: 165 to 35)
+      const x = paddingX + (idx / Math.max(1, count - 1)) * availableWidth;
+      // Distance map (0 - 80 cm) -> (Y: 155 to 30)
       const distVal = Math.min(80, Math.max(0, p.distance));
-      const yDist = 165 - (distVal / 80) * 125;
-      // Pitch map (0 - 45 deg) -> (Y: 165 to 35)
+      const yDist = 155 - (distVal / 80) * 120;
+      // Pitch map (0 - 45 deg) -> (Y: 155 to 30)
       const pitchVal = Math.min(45, Math.max(0, p.pitch));
-      const yPitch = 165 - (pitchVal / 45) * 125;
+      const yPitch = 155 - (pitchVal / 45) * 120;
 
       return {
         x,
@@ -148,10 +175,10 @@ function DualSensorGraph({ isDark = true, historyPoints = [], hoveredPoint, setH
         dist: p.distance,
         pitch: p.pitch,
         time: p.time || 'Sekarang',
-        status: p.status || 'AMAN'
+        status: p.status || 'AMAN',
       };
     });
-  }, [points, width]);
+  }, [points, containerWidth, availableWidth]);
 
   const distPointsList = coords.map((c) => ({ x: c.x, y: c.yDist }));
   const pitchPointsList = coords.map((c) => ({ x: c.x, y: c.yPitch }));
@@ -159,16 +186,21 @@ function DualSensorGraph({ isDark = true, historyPoints = [], hoveredPoint, setH
   const distancePath = createSmoothPath(distPointsList);
   const pitchPath = createSmoothPath(pitchPointsList);
 
-  const lastX = coords[coords.length - 1]?.x || width - 35;
-  const distanceArea = `${distancePath} L ${lastX} 180 L 30 180 Z`;
-  const pitchArea = `${pitchPath} L ${lastX} 180 L 30 180 Z`;
+  const firstX = coords[0]?.x ?? paddingX;
+  const lastX = coords[coords.length - 1]?.x ?? (containerWidth - paddingX);
+  const distanceArea = `${distancePath} L ${lastX} ${height} L ${firstX} ${height} Z`;
+  const pitchArea = `${pitchPath} L ${lastX} ${height} L ${firstX} ${height} Z`;
 
   const activeIdx = Math.min(coords.length - 1, Math.max(0, hoveredPoint ?? coords.length - 1));
   const activeCoord = coords[activeIdx] || coords[coords.length - 1];
 
   return (
-    <div className="relative w-full overflow-hidden select-none">
-      <svg viewBox={`0 0 ${width} ${height}`} className="w-full h-44 sm:h-52 overflow-visible">
+    <div ref={containerRef} className="relative w-full h-44 sm:h-52 overflow-hidden select-none">
+      <svg
+        viewBox={`0 0 ${containerWidth} ${height}`}
+        className="w-full h-full overflow-visible"
+        preserveAspectRatio="none"
+      >
         <defs>
           <linearGradient id="cyanGradient" x1="0" y1="0" x2="0" y2="1">
             <stop offset="0%" stopColor="#06b6d4" stopOpacity="0.25" />
@@ -181,36 +213,36 @@ function DualSensorGraph({ isDark = true, historyPoints = [], hoveredPoint, setH
           </linearGradient>
         </defs>
 
-        {/* Grid reference lines */}
+        {/* Grid reference lines extending full width */}
         <line
-          x1="30"
-          y1="50"
-          x2={width - 35}
-          y2="50"
+          x1={0}
+          y1="45"
+          x2={containerWidth}
+          y2="45"
           stroke={isDark ? '#232438' : '#e2e8f0'}
           strokeWidth="1"
           strokeDasharray="4 4"
-          opacity="0.4"
+          opacity="0.45"
         />
         <line
-          x1="30"
-          y1="100"
-          x2={width - 35}
-          y2="100"
+          x1={0}
+          y1="95"
+          x2={containerWidth}
+          y2="95"
           stroke={isDark ? '#232438' : '#e2e8f0'}
           strokeWidth="1"
           strokeDasharray="4 4"
-          opacity="0.4"
+          opacity="0.45"
         />
         <line
-          x1="30"
-          y1="150"
-          x2={width - 35}
-          y2="150"
+          x1={0}
+          y1="145"
+          x2={containerWidth}
+          y2="145"
           stroke={isDark ? '#232438' : '#e2e8f0'}
           strokeWidth="1"
           strokeDasharray="4 4"
-          opacity="0.4"
+          opacity="0.45"
         />
 
         {/* Area Fills */}
@@ -221,7 +253,7 @@ function DualSensorGraph({ isDark = true, historyPoints = [], hoveredPoint, setH
         {activeCoord && (
           <line
             x1={activeCoord.x}
-            y1="20"
+            y1="15"
             x2={activeCoord.x}
             y2="175"
             stroke="#9764E9"
@@ -278,26 +310,29 @@ function DualSensorGraph({ isDark = true, historyPoints = [], hoveredPoint, setH
           </>
         )}
 
-        {/* Hover detection zones */}
-        {coords.map((pt, idx) => (
-          <rect
-            key={idx}
-            x={pt.x - 12}
-            y="0"
-            width="24"
-            height={height}
-            fill="transparent"
-            className="cursor-pointer"
-            onMouseEnter={() => setHoveredPoint(idx)}
-          />
-        ))}
+        {/* Hover detection zones across 100% available width */}
+        {coords.map((pt, idx) => {
+          const stepW = availableWidth / Math.max(1, coords.length - 1);
+          return (
+            <rect
+              key={idx}
+              x={Math.max(0, pt.x - stepW / 2)}
+              y="0"
+              width={stepW}
+              height={height}
+              fill="transparent"
+              className="cursor-pointer"
+              onMouseEnter={() => setHoveredPoint(idx)}
+            />
+          );
+        })}
       </svg>
 
       {/* Floating Tooltip */}
       {activeCoord && (
         <div
-          className="absolute top-1 pointer-events-none transition-all duration-200 transform -translate-x-1/2 z-10"
-          style={{ left: `${(activeCoord.x / width) * 100}%` }}
+          className="absolute top-1 pointer-events-none transition-all duration-150 transform -translate-x-1/2 z-10"
+          style={{ left: `${Math.max(12, Math.min(88, (activeCoord.x / containerWidth) * 100))}%` }}
         >
           <div
             className={`px-3.5 py-2.5 rounded-xl border border-[#9764E9] shadow-2xl backdrop-blur-md text-xs font-mono whitespace-nowrap ${
@@ -697,27 +732,8 @@ export default function TelemetryDashboard({ onNavigateTab }) {
           </nav>
         </div>
 
-        {/* Right Action Cluster: PnP Status Badge, Notifications, Theme Switcher, Profile */}
-        <div className="flex items-center gap-3 sm:gap-4 ml-auto relative flex-wrap">
-          {/* Plug-and-Play Hardware Status Badge */}
-          <div
-            className={`flex items-center gap-2 px-3.5 py-1.5 rounded-full border text-xs font-mono transition-all ${
-              hardwareMode === 'HARDWARE'
-                ? 'bg-emerald-950/50 border-emerald-500/40 text-emerald-300'
-                : 'bg-amber-950/40 border-amber-500/30 text-amber-300'
-            }`}
-            title={hardwareMode === 'HARDWARE' ? 'Hardware ESP8266 terhubung & aktif' : 'Colok kabel Micro USB untuk stream hardware langsung'}
-          >
-            <span
-              className={`w-2 h-2 rounded-full ${
-                hardwareMode === 'HARDWARE' ? 'bg-emerald-400 animate-pulse' : 'bg-amber-400'
-              }`}
-            />
-            <span>
-              {hardwareMode === 'HARDWARE' ? `Hardware Live (${connectedPort || 'COM3'})` : 'Simulator PnP Active'}
-            </span>
-          </div>
-
+        {/* Right Action Cluster: Notifications, Theme Switcher, Profile */}
+        <div className="flex items-center gap-3 sm:gap-4 ml-auto relative">
           {/* Notification Bell */}
           <div className="relative">
             <button
@@ -1077,14 +1093,17 @@ export default function TelemetryDashboard({ onNavigateTab }) {
                 </div>
               </div>
 
-              <DualSensorGraph
-                isDark={isDark}
-                historyPoints={historyPoints}
-                hoveredPoint={hoveredGraphPoint}
-                setHoveredPoint={setHoveredGraphPoint}
-              />
+              {/* Responsive Chart Container with clean breathing room */}
+              <div className="w-full flex-1 flex flex-col justify-center py-2 sm:py-3">
+                <DualSensorGraph
+                  isDark={isDark}
+                  historyPoints={historyPoints}
+                  hoveredPoint={hoveredGraphPoint}
+                  setHoveredPoint={setHoveredGraphPoint}
+                />
+              </div>
 
-              <div className="flex justify-between items-center text-[11px] font-mono mt-3 pt-2 border-t border-slate-800/40">
+              <div className="flex justify-between items-center text-[11px] font-mono mt-3 pt-2.5 border-t border-slate-800/40 px-1">
                 <span className="text-slate-500">-60 detik</span>
                 <span className="text-slate-500">-45 detik</span>
                 <span className="text-slate-500">-30 detik</span>
