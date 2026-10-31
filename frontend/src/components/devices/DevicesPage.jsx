@@ -37,7 +37,7 @@ export default function DevicesPage({ onNavigateTab }) {
   const [isScanning, setIsScanning] = useState(false);
   const [feedbackToast, setFeedbackToast] = useState(null);
 
-  // Selected device ID for dynamic data binding
+  // Selected device ID for dynamic data binding (Always default to the first / topmost device)
   const [selectedDeviceId, setSelectedDeviceId] = useState('esp32-s3');
 
   // Inline editing state for module names
@@ -94,84 +94,65 @@ export default function DevicesPage({ onNavigateTab }) {
     }
   };
 
-  // Connected IoT hardware modules with telemetry data
+  // Connected IoT hardware modules matching exact reference image structure
   const [devices, setDevices] = useState([
     {
       id: 'esp32-s3',
-      name: 'NodeMCU ESP8266 (Main Controller)',
-      hardware: 'NodeMCU ESP8266',
+      name: 'ESP32-S3-WROOM-1',
+      hardware: 'ESP32-S3-WROOM-1',
       iconType: 'cpu',
       connectionLink: 'USB COM3',
-      baudRate: '115200 baud (CDC Serial)',
-      lastSync: new Date().toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' }),
+      lastSync: 'October 29, 2026',
       status: 'Active',
       specs: {
-        core: 'Tensilica L106 32-bit RISC Core @ 80/160MHz',
-        firmware: 'PlatformIO Arduino / TEGAR v2.1.0 (PnP Ready)',
-        hardwareId: 'USB\\VID_0403&PID_6001 (COM3)',
-        protocol: 'USB UART / High-Speed WebSocket Stream',
+        core: 'Xtensa® Dual-Core 32-bit LX7 @ 240MHz',
+        firmware: 'ESP-IDF v5.1 / TEGAR v2.1.0',
+        hardwareId: 'USB\\VID_303A&PID_1001 (COM3)',
+        protocol: 'High-Speed CDC Serial / 115200 Baud',
       },
       telemetry: {
-        primaryLabel: 'CPU Frequency',
-        primaryVal: 160,
+        primaryVal: 240,
         primaryUnit: 'MHz',
-        primaryStatus: 'Optimal Clock',
         secondaries: [
-          { label: 'Free Heap', val: '42.8', unit: 'KB' },
-          { label: 'Serial Latency', val: '1.1', unit: 'ms' },
-          { label: 'Core Voltage', val: '3.30', unit: 'V' },
+          { label: 'Free Heap', val: '384 KB' },
+          { label: 'Serial Latency', val: '1.2 ms' },
+          { label: 'Core Voltage', val: '3.30 V' },
         ],
-        streamHeights: [16, 24, 48, 30, 78, 44, 40, 26, 54, 42, 74, 54, 46],
-        serialLogs: [
-          { time: '14:20:11.750', tag: 'SYS', msg: 'USB CDC Serial bridge initialized on COM3' },
-          { time: '14:20:11.890', tag: 'OK', msg: 'ESP8266 running @ 160MHz without thermal throttling' },
-          { time: '14:20:12.140', tag: 'BUS', msg: 'TX/RX packet stream: 16 packets/sec (<5ms latency)' },
-          { time: '14:20:12.380', tag: 'PnP', msg: 'Hot-Plug detection listener actively monitoring' },
-        ],
+        streamHeights: [25, 40, 70, 45, 85, 60, 50, 35, 75, 55, 90, 65, 50],
       },
     },
     {
       id: 'hc-sr04',
-      name: 'HC-SR04 Ultrasonic Sensor',
+      name: 'HC-SR04',
       hardware: 'HC-SR04',
       iconType: 'ruler',
       connectionLink: 'GPIO Digital Link',
-      baudRate: 'Trig: GPIO2 (D4) / Echo: GPIO15 (D8)',
-      lastSync: new Date().toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' }),
+      lastSync: 'October 29, 2026',
       status: 'Active',
       specs: {
-        core: 'Piezoelectric Ultrasonic Transducer Array (40kHz)',
-        firmware: 'Interrupt High-Precision Pulse-Width HAL',
-        hardwareId: 'GPIO_PIN_2_15 (Dual Pin Trigger/Echo)',
+        core: 'Piezoelectric Ultrasonic Transducer (40kHz)',
+        firmware: 'Interrupt Pulse-Width HAL v1.4',
+        hardwareId: 'GPIO_PIN_02_15 (Dual Pin Trig/Echo)',
         protocol: 'Time-of-Flight (ToF) Digital Sonic Pulse',
       },
       telemetry: {
-        primaryLabel: 'Live Distance',
         primaryVal: 49.5,
         primaryUnit: 'cm',
-        primaryStatus: 'Safe Range (Optimal)',
         secondaries: [
-          { label: 'Echo Flight', val: '2.91', unit: 'ms' },
-          { label: 'Sampling Rate', val: '16', unit: 'Hz' },
-          { label: 'Sensor Drift', val: '±0.2', unit: 'cm' },
+          { label: 'Echo Flight', val: '2.88 ms' },
+          { label: 'Sampling Rate', val: '20 Hz' },
+          { label: 'Sensor Drift', val: '±0.1 cm' },
         ],
         streamHeights: [12, 20, 52, 34, 76, 42, 38, 28, 52, 40, 78, 58, 48],
-        serialLogs: [
-          { time: '14:20:11.890', tag: 'PULSE', msg: 'TRIG GPIO2: 10µs ultrasonic burst dispatched' },
-          { time: '14:20:11.893', tag: 'ECHO', msg: 'ECHO GPIO15: Duration 2.91ms -> 49.5 cm' },
-          { time: '14:20:12.190', tag: 'FILTER', msg: 'Jitter filtering converged: variance < 0.05 cm' },
-          { time: '14:20:12.440', tag: 'STATUS', msg: 'Optimal head-to-screen distance verified' },
-        ],
       },
     },
     {
       id: 'mpu-6040',
-      name: 'MPU-6050 6-Axis Gyro & Accel',
-      hardware: 'MPU-6050',
+      name: 'MPU-6040',
+      hardware: 'MPU-6040',
       iconType: 'compass',
-      connectionLink: 'I2C Bus (Fast Mode)',
-      baudRate: 'I2C Fast @ 400kHz (Addr: 0x68)',
-      lastSync: new Date().toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' }),
+      connectionLink: 'GPIO Digital Link',
+      lastSync: 'October 29, 2026',
       status: 'Active',
       specs: {
         core: 'InvenSense 6-Axis MotionTracking IMU (Gyro + Accel)',
@@ -180,63 +161,46 @@ export default function DevicesPage({ onNavigateTab }) {
         protocol: 'I2C Fast Mode @ 400 kbps',
       },
       telemetry: {
-        primaryLabel: 'Cervical Pitch',
         primaryVal: 6.3,
         primaryUnit: '°',
-        primaryStatus: 'Safe Posture Angle',
         secondaries: [
-          { label: 'Zero Offset', val: '0.0', unit: '°' },
-          { label: 'Gyro Drift', val: '0.01', unit: '°/s' },
-          { label: 'Gravity Vector', val: '0.99', unit: 'g' },
+          { label: 'Zero Offset', val: '0.0°' },
+          { label: 'Gyro Drift', val: '0.01 °/s' },
+          { label: 'Gravity Vector', val: '0.99 g' },
         ],
         streamHeights: [15, 26, 46, 30, 82, 46, 42, 24, 56, 44, 72, 52, 44],
-        serialLogs: [
-          { time: '14:20:11.810', tag: 'I2C', msg: 'Addr 0x68: DMP FIFO packet read (42 bytes ok)' },
-          { time: '14:20:11.960', tag: 'PITCH', msg: 'Cervical pitch computed via atan2(x, sqrt(y²+z²))' },
-          { time: '14:20:12.160', tag: 'CAL', msg: 'Dynamic ergonomic baseline offset active' },
-          { time: '14:20:12.360', tag: 'POSTURE', msg: 'Upright alignment: Pitch 6.3° (Zona AMAN)' },
-        ],
       },
     },
     {
       id: 'ov3660',
-      name: 'OV3660 / AI Vision Module',
-      hardware: 'OV3660 / WebCam',
+      name: 'OV3660',
+      hardware: 'OV3660',
       iconType: 'video',
-      connectionLink: 'MediaPipe Vision Link',
-      baudRate: 'DVP Parallel / USB Video 30FPS',
-      lastSync: new Date().toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' }),
+      connectionLink: 'GPIO Digital Link',
+      lastSync: 'October 29, 2026',
       status: 'Active',
       specs: {
-        core: 'OmniVision 3MP CMOS Image Sensor / MediaPipe Pose',
-        firmware: 'AI Computer Vision Pipeline v2.0.4',
-        hardwareId: 'CAM_DVP_16PIN / USB_VIDEO_STREAM',
-        protocol: 'MediaPipe 33-Keypoints Pose Tracking',
+        core: 'OmniVision 1/5" CMOS 3MP Image S...',
+        firmware: 'ESP32-CAM HAL v2.0.4',
+        hardwareId: 'SCCB_ADDR_0x78 (Cam DVP 16-Pin)',
+        protocol: 'DMA Parallel / MJPEG 30FPS',
       },
       telemetry: {
-        primaryLabel: 'Stream Frame Rate',
-        primaryVal: 30.2,
+        primaryVal: 30.3,
         primaryUnit: 'FPS',
-        primaryStatus: 'Fluid Video Stream',
         secondaries: [
-          { label: 'Resolution', val: '1280x720', unit: 'HD' },
-          { label: 'Pose Latency', val: '18', unit: 'ms' },
-          { label: 'Keypoints', val: '33 / 33', unit: 'Locked' },
+          { label: 'Resolution', val: '1600x1200 UXGA' },
+          { label: 'Pose Latency', val: '22 ms' },
+          { label: 'Keypoints', val: '33 / 33 Locked' },
         ],
         streamHeights: [14, 22, 50, 32, 80, 44, 40, 26, 54, 42, 76, 56, 48],
-        serialLogs: [
-          { time: '14:20:11.842', tag: 'CAM', msg: 'Pose sensor camera initialized successfully' },
-          { time: '14:20:12.104', tag: 'DMA', msg: 'Frame buffer synced @ 30.2 FPS (Zero drop)' },
-          { time: '14:20:12.280', tag: 'AI', msg: 'MediaPipe pose pipeline: 33 body keypoints tracking' },
-          { time: '14:20:12.410', tag: 'LATENCY', msg: 'Inference pipeline latency: 18ms (Real-time OK)' },
-        ],
       },
     },
   ]);
 
   const [telemetryTick, setTelemetryTick] = useState(0);
 
-  // Oscillation & Live WebSocket listener
+  // Real-time telemetry oscillation & Live WebSocket listener
   useEffect(() => {
     const timer = setInterval(() => {
       setTelemetryTick((prev) => prev + 1);
@@ -289,7 +253,7 @@ export default function DevicesPage({ onNavigateTab }) {
   const handleScanDevices = async () => {
     if (isScanning) return;
     setIsScanning(true);
-    showToast('Memindai seluruh bus serial USB untuk hardware ESP8266...', 'info');
+    showToast('Memindai bus serial USB untuk hardware ESP32 / IoT...', 'info');
 
     try {
       const res = await fetch('http://127.0.0.1:8000/api/devices/scan', { method: 'POST' });
@@ -310,13 +274,12 @@ export default function DevicesPage({ onNavigateTab }) {
               lastSync: nowStr,
             }))
           );
-          showToast(`Hardware terdeteksi: NodeMCU ESP8266 aktif di ${data.port}!`);
-          // Sync device state to Supabase
+          showToast(`Hardware terdeteksi: ESP32-S3 aktif di ${data.port}!`);
           if (user?.id) {
             syncDeviceToSupabase(user.id, {
-              id: 'esp8266-main',
-              name: 'NodeMCU ESP8266 (Main Controller)',
-              hardware: 'NodeMCU ESP8266',
+              id: 'esp32-s3-main',
+              name: 'ESP32-S3-WROOM-1',
+              hardware: 'ESP32-S3-WROOM-1',
               connectionLink: `USB ${data.port}`,
               baudRate: '115200 baud',
               status: 'Active',
@@ -352,7 +315,7 @@ export default function DevicesPage({ onNavigateTab }) {
     setDevices((prev) =>
       prev.map((dev) => (dev.id === id ? { ...dev, name: trimmed } : dev))
     );
-    showToast('Nama perangkat berhasil diperbarui dan disinkronkan');
+    showToast('Nama modul perangkat berhasil diperbarui');
     if (user?.id) {
       const updated = devices.find((d) => d.id === id);
       if (updated) {
@@ -384,15 +347,15 @@ export default function DevicesPage({ onNavigateTab }) {
     }
   };
 
+  // Clean Theme Tokens Matching Reference Image
   const theme = {
     bg: isDark ? 'bg-[#090d16]' : 'bg-[#f4f6fa]',
     text: isDark ? 'text-white' : 'text-slate-900',
     card: isDark
-      ? 'bg-[#13141f]/95 border-[#232438]/90 text-white shadow-xl shadow-black/30'
+      ? 'bg-[#10121d] border-[#1f2233] text-white shadow-xl shadow-black/30'
       : 'bg-white/95 border-slate-200/90 text-slate-800 shadow-xl shadow-slate-200/50',
-    innerFeed: isDark ? 'bg-[#090a10] border-[#1c1d2e]' : 'bg-[#090a10] border-slate-700',
     sidebar: isDark
-      ? 'bg-[#13141f]/95 border-[#232438]/90'
+      ? 'bg-[#10121d] border-[#1f2233]'
       : 'bg-white/95 border-slate-200/90 shadow-md',
     navInactive: isDark
       ? 'border-[#232438] bg-[#13141f]/80 text-slate-300 hover:text-white hover:bg-slate-800/60'
@@ -403,32 +366,45 @@ export default function DevicesPage({ onNavigateTab }) {
       : 'bg-white border-slate-200 text-slate-800 shadow-2xl',
   };
 
-  // Live Metric binding based on selected module
+  // Dynamic Real Telemetry Binding
   let primaryDisplayVal = selectedDevice.telemetry.primaryVal;
+  let dynamicSecondaries = [...selectedDevice.telemetry.secondaries];
+
   if (selectedDevice.id === 'hc-sr04') {
     primaryDisplayVal = liveDistance.toFixed(1);
+    dynamicSecondaries = [
+      { label: 'Echo Flight', val: `${((liveDistance * 2) / 34.3).toFixed(2)} ms` },
+      { label: 'Sampling Rate', val: '20 Hz' },
+      { label: 'Sensor Drift', val: '±0.1 cm' },
+    ];
   } else if (selectedDevice.id === 'mpu-6040') {
     primaryDisplayVal = livePitch.toFixed(1);
+    dynamicSecondaries = [
+      { label: 'Zero Offset', val: '0.0°' },
+      { label: 'Gyro Drift', val: '0.01 °/s' },
+      { label: 'Gravity Vector', val: `${Math.cos((livePitch * Math.PI) / 180).toFixed(2)} g` },
+    ];
   } else if (selectedDevice.id === 'ov3660') {
-    primaryDisplayVal = '30.2';
+    primaryDisplayVal = '30.3';
   } else if (selectedDevice.id === 'esp32-s3') {
-    primaryDisplayVal = '160';
+    primaryDisplayVal = '240';
   }
 
+  // Smooth SVG waveform generation for the dark viewport
   const baseStreamHeights = selectedDevice.telemetry.streamHeights || [14, 22, 50, 32, 80, 44, 40, 26, 54, 42, 76, 56, 48];
   const streamPoints = baseStreamHeights.map((val, idx) => {
-    const osc = Math.sin(telemetryTick * 1.2 + idx * 0.8) * 1.5;
+    const osc = Math.sin(telemetryTick * 1.2 + idx * 0.8) * 2;
     return Math.max(8, Math.min(88, val + osc));
   });
 
   const svgWidth = 440;
-  const svgHeight = 90;
-  const baselineY = 82;
+  const svgHeight = 110;
+  const baselineY = 96;
   const stepX = svgWidth / (streamPoints.length - 1);
 
   const streamCoords = streamPoints.map((val, idx) => {
     const x = idx * stepX;
-    const y = baselineY - (val / 100) * (baselineY - 10);
+    const y = baselineY - (val / 100) * (baselineY - 12);
     return { x, y };
   });
 
@@ -580,8 +556,9 @@ export default function DevicesPage({ onNavigateTab }) {
 
       {/* MAIN CONTENT AREA */}
       <div className="w-full flex flex-col lg:flex-row gap-6 items-start">
+        {/* Left Vertical App Navigation Rail */}
         <aside
-          className={`hidden lg:flex w-16 rounded-[34px] border ${theme.sidebar} backdrop-blur-md flex-col items-center justify-between py-6 self-stretch min-h-[580px] shrink-0 transition-all`}
+          className={`hidden lg:flex w-16 rounded-[34px] border ${theme.sidebar} flex-col items-center justify-between py-6 self-stretch min-h-[580px] shrink-0 transition-all`}
         >
           <div className="flex flex-col items-center gap-4">
             <button
@@ -618,17 +595,18 @@ export default function DevicesPage({ onNavigateTab }) {
         </aside>
 
         <div className="flex-1 w-full flex flex-col gap-6">
+          {/* Page Heading & Scan Devices Button */}
           <div className="w-full flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-1">
             <div>
               <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-white">
                 Devices
               </h1>
               <p className={`text-xs sm:text-sm ${theme.muted} mt-1`}>
-                Plug-and-play IoT hardware monitoring and bus detection.
+                Manage your connected IoT hardware modules.
               </p>
             </div>
 
-            {/* 1-Click Scan Devices Button */}
+            {/* Pill-shaped [ Scan Devices ] button with brand gradient */}
             <button
               onClick={handleScanDevices}
               disabled={isScanning}
@@ -640,10 +618,10 @@ export default function DevicesPage({ onNavigateTab }) {
             </button>
           </div>
 
-          {/* Bento-Grid 2-Column: Left List, Right Inspector */}
+          {/* Balanced 2-Column Bento-Grid: Left Modules List & Right Dynamic Inspector */}
           <div className="w-full grid grid-cols-1 lg:grid-cols-12 gap-6 items-stretch">
-            {/* LEFT: Device Cards List */}
-            <div className="lg:col-span-7 flex flex-col gap-3.5 sm:gap-4 h-full">
+            {/* LEFT: Dynamic Hardware Modules List (4 Modules) */}
+            <div className="lg:col-span-7 flex flex-col gap-3.5 h-full">
               {devices.map((device) => {
                 const isSelected = selectedDeviceId === device.id;
                 const isEditing = editingId === device.id;
@@ -652,21 +630,20 @@ export default function DevicesPage({ onNavigateTab }) {
                   <div
                     key={device.id}
                     onClick={() => setSelectedDeviceId(device.id)}
-                    className={`rounded-3xl p-5 sm:p-6 border backdrop-blur-md transition-all duration-200 cursor-pointer relative flex flex-col justify-between flex-1 ${
+                    className={`rounded-3xl p-6 sm:p-7 border transition-all duration-200 cursor-pointer relative flex flex-col justify-between flex-1 ${
                       isDark
                         ? isSelected
-                          ? 'bg-[#13141f]/95 border-[#9764E9]/80 ring-1 ring-purple-500/20 text-white shadow-xl shadow-purple-950/20'
-                          : 'bg-[#13141f]/95 border-[#232438]/90 text-white shadow-xl shadow-black/30 hover:border-[#383a59]'
+                          ? 'bg-[#10121d] border-[#9764E9] ring-1 ring-[#9764E9]/30 text-white shadow-xl shadow-purple-950/20'
+                          : 'bg-[#10121d] border-[#1f2233] text-white shadow-xl shadow-black/20 hover:border-[#2d3148]'
                         : isSelected
                         ? 'bg-white/95 border-[#9764E9] ring-1 ring-purple-500/20 text-slate-800 shadow-xl'
                         : 'bg-white/95 border-slate-200/90 text-slate-800 shadow-xl shadow-slate-200/50 hover:border-slate-300'
                     }`}
                   >
-                    <div className="flex items-center justify-between gap-3 mb-2">
-                      <div className="flex items-center gap-2.5">
-                        <div className="w-8 h-8 rounded-full bg-purple-950/40 border border-purple-500/30 flex items-center justify-center shrink-0">
-                          {renderDeviceIcon(device.iconType)}
-                        </div>
+                    {/* Header Row: Device Icon, Module Name with Edit, Status Badge */}
+                    <div className="flex items-center justify-between gap-3">
+                      <div className="flex items-center gap-3">
+                        {renderDeviceIcon(device.iconType, 'w-4 h-4 text-[#9764E9]')}
                         {isEditing ? (
                           <div className="flex items-center gap-1.5" onClick={(e) => e.stopPropagation()}>
                             <input
@@ -692,13 +669,13 @@ export default function DevicesPage({ onNavigateTab }) {
                             </button>
                           </div>
                         ) : (
-                          <div className="flex items-center gap-1.5 group/edit">
-                            <h3 className="font-semibold text-sm sm:text-base tracking-tight leading-tight">
+                          <div className="flex items-center gap-2 group/edit">
+                            <h3 className="font-semibold text-sm sm:text-base tracking-tight leading-none text-white">
                               {device.name}
                             </h3>
                             <button
                               onClick={(e) => handleStartEdit(e, device)}
-                              className="opacity-0 group-hover/edit:opacity-100 p-1 text-slate-400 hover:text-white transition-opacity"
+                              className="opacity-0 group-hover/edit:opacity-100 p-0.5 text-slate-400 hover:text-white transition-opacity"
                               title="Edit Nama"
                             >
                               <Edit2 className="w-3 h-3" />
@@ -708,30 +685,28 @@ export default function DevicesPage({ onNavigateTab }) {
                       </div>
 
                       <div className="flex items-center gap-2">
-                        <span
-                          className={`text-[10px] font-semibold px-2.5 py-0.5 rounded-full border ${
-                            device.status === 'Active'
-                              ? 'bg-emerald-950/80 text-emerald-400 border-emerald-800/40'
-                              : 'bg-amber-950/80 text-amber-400 border-amber-800/40'
-                          }`}
-                        >
+                        <span className="text-[11px] font-medium px-3.5 py-0.5 rounded-full bg-[#0c2419] border border-emerald-500/40 text-emerald-400">
                           {device.status}
                         </span>
                       </div>
                     </div>
 
-                    <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 mt-3 pt-3 border-t border-slate-800/30 text-[11px] font-mono text-slate-400">
+                    {/* Bottom Row - Exactly 3 Columns: Hardware, Connection Link, Last Sync */}
+                    <div className="grid grid-cols-3 gap-2 mt-6 text-xs">
                       <div>
-                        <span className="block text-[10px] text-slate-500">Tautan Port</span>
-                        <span className="text-slate-200">{device.connectionLink}</span>
+                        <span className="block text-xs text-slate-400 font-normal mb-1">Hardware</span>
+                        <span className="text-slate-300 text-xs font-normal truncate block">{device.hardware}</span>
                       </div>
                       <div>
-                        <span className="block text-[10px] text-slate-500">Protokol</span>
-                        <span className="text-slate-200">{device.baudRate}</span>
+                        <span className="block text-xs text-slate-400 font-normal mb-1">Connection Link</span>
+                        <div className="flex items-center gap-2 text-slate-300 text-xs font-normal">
+                          <span className="w-3.5 h-1.5 rounded-full border border-emerald-400 bg-emerald-400/20 shrink-0 inline-block" />
+                          <span className="truncate">{device.connectionLink}</span>
+                        </div>
                       </div>
-                      <div className="col-span-2 sm:col-span-1">
-                        <span className="block text-[10px] text-slate-500">Sinkronisasi</span>
-                        <span className="text-purple-300">{device.lastSync}</span>
+                      <div>
+                        <span className="block text-xs text-slate-400 font-normal mb-1">Last Sync</span>
+                        <span className="text-slate-300 text-xs font-normal truncate block">{device.lastSync}</span>
                       </div>
                     </div>
                   </div>
@@ -739,110 +714,93 @@ export default function DevicesPage({ onNavigateTab }) {
               })}
             </div>
 
-            {/* RIGHT: Module Telemetry Inspector */}
-            <div className="lg:col-span-5 h-full">
+            {/* RIGHT: Dynamic Inspector & Telemetry Panel */}
+            <div className="lg:col-span-5 h-full flex flex-col">
               <div
-                className={`rounded-3xl p-6 border backdrop-blur-md flex flex-col justify-between h-full ${theme.card}`}
+                className="rounded-3xl p-7 border border-[#1f2233] bg-[#10121d] text-white shadow-xl shadow-black/30 flex flex-col justify-between flex-1 h-full"
               >
-                <div>
-                  <div className="flex items-center justify-between pb-4 border-b border-slate-800/40 mb-4">
-                    <div className="flex items-center gap-2.5">
-                      <div className="w-8 h-8 rounded-full bg-purple-950/50 border border-purple-500/30 flex items-center justify-center">
-                        {renderDeviceIcon(selectedDevice.iconType)}
-                      </div>
-                      <div>
-                        <h2 className="font-semibold text-sm sm:text-base leading-snug">
-                          {selectedDevice.name}
-                        </h2>
-                        <p className="text-[11px] text-slate-400 font-mono">
-                          {selectedDevice.hardware}
-                        </p>
-                      </div>
-                    </div>
-
-                    <span className="text-[11px] font-mono px-2.5 py-1 rounded-full bg-purple-950/30 border border-purple-500/30 text-purple-300">
-                      Inspector
-                    </span>
+                <div className="space-y-6">
+                  {/* Top Bar Header: Icon + Name */}
+                  <div className="flex items-center gap-3">
+                    {renderDeviceIcon(selectedDevice.iconType, 'w-5 h-5 text-[#9764E9]')}
+                    <h2 className="font-semibold text-base text-white tracking-tight">
+                      {selectedDevice.name}
+                    </h2>
                   </div>
 
-                  {/* Primary Metric Hero Card */}
-                  <div className="p-4 rounded-2xl bg-[#090a10] border border-[#1c1d2e] mb-4">
-                    <span className="text-[11px] text-slate-400 font-mono block mb-1">
-                      {selectedDevice.telemetry.primaryLabel}
-                    </span>
-                    <div className="flex items-baseline gap-2">
-                      <span className="text-4xl font-light text-white tracking-tight">
+                  {/* Hardware Specifications Section */}
+                  <div>
+                    <h3 className="text-xs font-semibold text-white tracking-wide mb-3">
+                      Hardware Specifications
+                    </h3>
+                    <div className="space-y-2.5 text-xs">
+                      <div className="flex items-center justify-between gap-4">
+                        <span className="text-slate-400 shrink-0">Hardware Core</span>
+                        <span className="text-slate-300 text-right truncate max-w-[220px]" title={selectedDevice.specs.core}>
+                          {selectedDevice.specs.core}
+                        </span>
+                      </div>
+                      <div className="flex items-center justify-between gap-4">
+                        <span className="text-slate-400 shrink-0">Firmware / Driver</span>
+                        <span className="text-slate-300 text-right truncate max-w-[220px]" title={selectedDevice.specs.firmware}>
+                          {selectedDevice.specs.firmware}
+                        </span>
+                      </div>
+                      <div className="flex items-center justify-between gap-4">
+                        <span className="text-slate-400 shrink-0">MAC / Hardware ID</span>
+                        <span className="text-slate-300 text-right truncate max-w-[220px]" title={selectedDevice.specs.hardwareId}>
+                          {selectedDevice.specs.hardwareId}
+                        </span>
+                      </div>
+                      <div className="flex items-center justify-between gap-4">
+                        <span className="text-slate-400 shrink-0">Communication Protocol</span>
+                        <span className="text-slate-300 text-right truncate max-w-[220px]" title={selectedDevice.specs.protocol}>
+                          {selectedDevice.specs.protocol}
+                        </span>
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Live Diagnostics Metrics Section */}
+                  <div>
+                    <h3 className="text-xs font-semibold text-white tracking-wide mb-3">
+                      Live Diagnostics
+                    </h3>
+
+                    {/* Big Hero Number & Unit */}
+                    <div className="flex items-baseline gap-2 mb-4">
+                      <span className="text-5xl font-light text-white tracking-tight">
                         {primaryDisplayVal}
                       </span>
-                      <span className="text-sm font-mono text-purple-400">
+                      <span className="text-xs font-mono text-slate-400 font-normal">
                         {selectedDevice.telemetry.primaryUnit}
                       </span>
-                      <span className="ml-auto text-[11px] font-mono px-2 py-0.5 rounded-full bg-emerald-950/60 text-emerald-400 border border-emerald-800/40">
-                        {selectedDevice.telemetry.primaryStatus}
-                      </span>
                     </div>
 
-                    {/* Secondary Metrics */}
-                    <div className="grid grid-cols-3 gap-2 mt-3 pt-3 border-t border-slate-800/40 text-center">
-                      {selectedDevice.telemetry.secondaries.map((s) => (
+                    {/* 3 Secondary Operating Stats */}
+                    <div className="grid grid-cols-3 gap-2 text-xs">
+                      {dynamicSecondaries.map((s) => (
                         <div key={s.label}>
-                          <span className="text-[10px] text-slate-500 font-mono block">
-                            {s.label}
-                          </span>
-                          <span className="text-xs font-semibold text-slate-200 font-mono">
-                            {s.val} {s.unit}
-                          </span>
-                        </div>
-                      ))}
-                    </div>
-                  </div>
-
-                  {/* Stream Waveform */}
-                  <div className="mb-4">
-                    <div className="flex items-center justify-between text-[11px] text-slate-400 font-mono mb-1.5">
-                      <span>Stream Waveform</span>
-                      <span className="text-emerald-400 flex items-center gap-1">
-                        <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
-                        Live
-                      </span>
-                    </div>
-
-                    <div className="w-full rounded-2xl bg-[#090a10] border border-[#1c1d2e] p-2 overflow-hidden">
-                      <svg viewBox={`0 0 ${svgWidth} ${svgHeight}`} className="w-full h-20 overflow-visible">
-                        <defs>
-                          <linearGradient id="streamGrad" x1="0" y1="0" x2="0" y2="1">
-                            <stop offset="0%" stopColor="#9764E9" stopOpacity="0.4" />
-                            <stop offset="100%" stopColor="#9764E9" stopOpacity="0.0" />
-                          </linearGradient>
-                        </defs>
-                        <path d={streamAreaD} fill="url(#streamGrad)" />
-                        <path d={streamPathD} fill="none" stroke="#9764E9" strokeWidth="2" strokeLinecap="round" />
-                      </svg>
-                    </div>
-                  </div>
-
-                  {/* Serial Logs */}
-                  <div>
-                    <span className="text-[11px] text-slate-400 font-mono block mb-1.5">
-                      Bus Event Logs
-                    </span>
-                    <div className="rounded-2xl bg-[#090a10] border border-[#1c1d2e] p-3 text-[11px] font-mono space-y-1.5 max-h-36 overflow-y-auto">
-                      {selectedDevice.telemetry.serialLogs.map((l, idx) => (
-                        <div key={idx} className="flex items-start gap-2">
-                          <span className="text-slate-500 shrink-0">{l.time}</span>
-                          <span className="text-purple-400 font-semibold shrink-0">[{l.tag}]</span>
-                          <span className="text-slate-300 leading-tight">{l.msg}</span>
+                          <span className="block text-[11px] text-slate-400 mb-1">{s.label}</span>
+                          <span className="text-slate-200 text-xs font-normal">{s.val}</span>
                         </div>
                       ))}
                     </div>
                   </div>
                 </div>
 
-                {/* Specs Footer */}
-                <div className="mt-4 pt-3 border-t border-slate-800/40 text-[10px] text-slate-400 font-mono space-y-1">
-                  <p><span className="text-slate-500">Core:</span> {selectedDevice.specs.core}</p>
-                  <p><span className="text-slate-500">Firmware:</span> {selectedDevice.specs.firmware}</p>
-                  <p><span className="text-slate-500">Hardware ID:</span> {selectedDevice.specs.hardwareId}</p>
+                {/* Clean Dark Viewport Box */}
+                <div className="w-full rounded-2xl bg-[#06070d] border border-[#161826] h-44 mt-6 overflow-hidden relative flex items-center justify-center p-3">
+                  <svg viewBox={`0 0 ${svgWidth} ${svgHeight}`} className="w-full h-full overflow-visible" preserveAspectRatio="none">
+                    <defs>
+                      <linearGradient id="streamGrad" x1="0" y1="0" x2="0" y2="1">
+                        <stop offset="0%" stopColor="#9764E9" stopOpacity="0.3" />
+                        <stop offset="100%" stopColor="#9764E9" stopOpacity="0.0" />
+                      </linearGradient>
+                    </defs>
+                    <path d={streamAreaD} fill="url(#streamGrad)" />
+                    <path d={streamPathD} fill="none" stroke="#9764E9" strokeWidth="2" strokeLinecap="round" />
+                  </svg>
                 </div>
               </div>
             </div>
