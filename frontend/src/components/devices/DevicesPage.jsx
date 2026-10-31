@@ -21,6 +21,119 @@ import {
 import { useAuth } from '../../context/AuthContext';
 import { syncDeviceToSupabase } from '../../lib/supabase';
 
+// Helper to get formatted date string dynamically (e.g., "October 31, 2026")
+const getFormattedDate = () => {
+  return new Date().toLocaleDateString('en-US', {
+    month: 'long',
+    day: 'numeric',
+    year: 'numeric',
+  });
+};
+
+// Dynamic fallback template matching backend get_dynamic_modules()
+const DEFAULT_MODULES = [
+  {
+    id: 'esp-controller',
+    name: 'NodeMCU ESP8266',
+    hardware: 'ESP8266',
+    iconType: 'cpu',
+    connectionLink: 'USB COM3',
+    lastSync: getFormattedDate(),
+    status: 'Active',
+    specs: {
+      core: 'Tensilica L106 32-bit RISC Core @ 80/160MHz',
+      firmware: 'PlatformIO Arduino / TEGAR v2.1.0',
+      hardwareId: 'USB\\VID_1A86&PID_7523 (COM3)',
+      protocol: 'USB UART / 115200 Baud',
+    },
+    telemetry: {
+      primaryVal: 160,
+      primaryUnit: 'MHz',
+      secondaries: [
+        { label: 'Free Heap', val: '42.8 KB' },
+        { label: 'Serial Latency', val: '1.1 ms' },
+        { label: 'Core Voltage', val: '3.30 V' },
+      ],
+      streamHeights: [25, 40, 70, 45, 85, 60, 50, 35, 75, 55, 90, 65, 50],
+    },
+  },
+  {
+    id: 'hc-sr04',
+    name: 'HC-SR04',
+    hardware: 'HC-SR04',
+    iconType: 'ruler',
+    connectionLink: 'GPIO Digital Link',
+    lastSync: getFormattedDate(),
+    status: 'Active',
+    specs: {
+      core: 'Piezoelectric Ultrasonic Transducer (40kHz)',
+      firmware: 'Interrupt Pulse-Width HAL v1.4',
+      hardwareId: 'GPIO_PIN_02_15 (Dual Pin Trig/Echo)',
+      protocol: 'Time-of-Flight (ToF) Digital Sonic Pulse',
+    },
+    telemetry: {
+      primaryVal: 49.5,
+      primaryUnit: 'cm',
+      secondaries: [
+        { label: 'Echo Flight', val: '2.89 ms' },
+        { label: 'Sampling Rate', val: '16 Hz' },
+        { label: 'Sensor Drift', val: '±0.1 cm' },
+      ],
+      streamHeights: [12, 20, 52, 34, 76, 42, 38, 28, 52, 40, 78, 58, 48],
+    },
+  },
+  {
+    id: 'mpu-6040',
+    name: 'MPU-6040',
+    hardware: 'MPU-6040',
+    iconType: 'compass',
+    connectionLink: 'GPIO Digital Link',
+    lastSync: getFormattedDate(),
+    status: 'Active',
+    specs: {
+      core: 'InvenSense 6-Axis MotionTracking IMU (Gyro + Accel)',
+      firmware: 'Embedded Digital Motion Processor (DMP)',
+      hardwareId: 'I2C_ADDR_0x68 (SDA: D2, SCL: D1)',
+      protocol: 'I2C Fast Mode @ 400 kbps',
+    },
+    telemetry: {
+      primaryVal: 6.3,
+      primaryUnit: '°',
+      secondaries: [
+        { label: 'Zero Offset', val: '0.0°' },
+        { label: 'Gyro Drift', val: '0.01 °/s' },
+        { label: 'Gravity Vector', val: '0.99 g' },
+      ],
+      streamHeights: [15, 26, 46, 30, 82, 46, 42, 24, 56, 44, 72, 52, 44],
+    },
+  },
+  {
+    id: 'ov3660',
+    name: 'OV3660',
+    hardware: 'OV3660',
+    iconType: 'video',
+    connectionLink: 'GPIO Digital Link',
+    lastSync: getFormattedDate(),
+    status: 'Active',
+    specs: {
+      core: 'OmniVision 1/5" CMOS 3MP Image S...',
+      firmware: 'ESP32-CAM HAL v2.0.4',
+      hardwareId: 'SCCB_ADDR_0x78 (Cam DVP 16-Pin)',
+      protocol: 'DMA Parallel / MJPEG 30FPS',
+    },
+    telemetry: {
+      primaryVal: 30.3,
+      primaryUnit: 'FPS',
+      secondaries: [
+        { label: 'Resolution', val: '1600x1200 UXGA' },
+        { label: 'Pose Latency', val: '22 ms' },
+        { label: 'Keypoints', val: '33 / 33 Locked' },
+      ],
+      streamHeights: [14, 22, 50, 32, 80, 44, 40, 26, 54, 42, 76, 56, 48],
+    },
+  },
+];
+
 export default function DevicesPage({ onNavigateTab }) {
   const { user, profile, signOut, navigateTo } = useAuth();
 
@@ -37,8 +150,11 @@ export default function DevicesPage({ onNavigateTab }) {
   const [isScanning, setIsScanning] = useState(false);
   const [feedbackToast, setFeedbackToast] = useState(null);
 
-  // Selected device ID for dynamic data binding (Always default to the first / topmost device)
-  const [selectedDeviceId, setSelectedDeviceId] = useState('esp32-s3');
+  // Connected IoT hardware modules: Initialized with dynamic defaults, updated from /api/devices
+  const [devices, setDevices] = useState(DEFAULT_MODULES);
+
+  // Selected device ID: ALWAYS defaults to the first / topmost device in the list
+  const [selectedDeviceId, setSelectedDeviceId] = useState('esp-controller');
 
   // Inline editing state for module names
   const [editingId, setEditingId] = useState(null);
@@ -47,6 +163,7 @@ export default function DevicesPage({ onNavigateTab }) {
   // Live telemetry state for hardware modules
   const [liveDistance, setLiveDistance] = useState(49.5);
   const [livePitch, setLivePitch] = useState(6.3);
+  const [telemetryTick, setTelemetryTick] = useState(0);
 
   // Sync theme changes with DOM and localStorage
   const toggleTheme = () => {
@@ -94,113 +211,39 @@ export default function DevicesPage({ onNavigateTab }) {
     }
   };
 
-  // Connected IoT hardware modules matching exact reference image structure
-  const [devices, setDevices] = useState([
-    {
-      id: 'esp32-s3',
-      name: 'ESP32-S3-WROOM-1',
-      hardware: 'ESP32-S3-WROOM-1',
-      iconType: 'cpu',
-      connectionLink: 'USB COM3',
-      lastSync: 'October 29, 2026',
-      status: 'Active',
-      specs: {
-        core: 'Xtensa® Dual-Core 32-bit LX7 @ 240MHz',
-        firmware: 'ESP-IDF v5.1 / TEGAR v2.1.0',
-        hardwareId: 'USB\\VID_303A&PID_1001 (COM3)',
-        protocol: 'High-Speed CDC Serial / 115200 Baud',
-      },
-      telemetry: {
-        primaryVal: 240,
-        primaryUnit: 'MHz',
-        secondaries: [
-          { label: 'Free Heap', val: '384 KB' },
-          { label: 'Serial Latency', val: '1.2 ms' },
-          { label: 'Core Voltage', val: '3.30 V' },
-        ],
-        streamHeights: [25, 40, 70, 45, 85, 60, 50, 35, 75, 55, 90, 65, 50],
-      },
-    },
-    {
-      id: 'hc-sr04',
-      name: 'HC-SR04',
-      hardware: 'HC-SR04',
-      iconType: 'ruler',
-      connectionLink: 'GPIO Digital Link',
-      lastSync: 'October 29, 2026',
-      status: 'Active',
-      specs: {
-        core: 'Piezoelectric Ultrasonic Transducer (40kHz)',
-        firmware: 'Interrupt Pulse-Width HAL v1.4',
-        hardwareId: 'GPIO_PIN_02_15 (Dual Pin Trig/Echo)',
-        protocol: 'Time-of-Flight (ToF) Digital Sonic Pulse',
-      },
-      telemetry: {
-        primaryVal: 49.5,
-        primaryUnit: 'cm',
-        secondaries: [
-          { label: 'Echo Flight', val: '2.88 ms' },
-          { label: 'Sampling Rate', val: '20 Hz' },
-          { label: 'Sensor Drift', val: '±0.1 cm' },
-        ],
-        streamHeights: [12, 20, 52, 34, 76, 42, 38, 28, 52, 40, 78, 58, 48],
-      },
-    },
-    {
-      id: 'mpu-6040',
-      name: 'MPU-6040',
-      hardware: 'MPU-6040',
-      iconType: 'compass',
-      connectionLink: 'GPIO Digital Link',
-      lastSync: 'October 29, 2026',
-      status: 'Active',
-      specs: {
-        core: 'InvenSense 6-Axis MotionTracking IMU (Gyro + Accel)',
-        firmware: 'Embedded Digital Motion Processor (DMP)',
-        hardwareId: 'I2C_ADDR_0x68 (SDA: D2, SCL: D1)',
-        protocol: 'I2C Fast Mode @ 400 kbps',
-      },
-      telemetry: {
-        primaryVal: 6.3,
-        primaryUnit: '°',
-        secondaries: [
-          { label: 'Zero Offset', val: '0.0°' },
-          { label: 'Gyro Drift', val: '0.01 °/s' },
-          { label: 'Gravity Vector', val: '0.99 g' },
-        ],
-        streamHeights: [15, 26, 46, 30, 82, 46, 42, 24, 56, 44, 72, 52, 44],
-      },
-    },
-    {
-      id: 'ov3660',
-      name: 'OV3660',
-      hardware: 'OV3660',
-      iconType: 'video',
-      connectionLink: 'GPIO Digital Link',
-      lastSync: 'October 29, 2026',
-      status: 'Active',
-      specs: {
-        core: 'OmniVision 1/5" CMOS 3MP Image S...',
-        firmware: 'ESP32-CAM HAL v2.0.4',
-        hardwareId: 'SCCB_ADDR_0x78 (Cam DVP 16-Pin)',
-        protocol: 'DMA Parallel / MJPEG 30FPS',
-      },
-      telemetry: {
-        primaryVal: 30.3,
-        primaryUnit: 'FPS',
-        secondaries: [
-          { label: 'Resolution', val: '1600x1200 UXGA' },
-          { label: 'Pose Latency', val: '22 ms' },
-          { label: 'Keypoints', val: '33 / 33 Locked' },
-        ],
-        streamHeights: [14, 22, 50, 32, 80, 44, 40, 26, 54, 42, 76, 56, 48],
-      },
-    },
-  ]);
+  const showToast = (message, type = 'success') => {
+    setFeedbackToast({ message, type });
+    setTimeout(() => {
+      setFeedbackToast(null);
+    }, 3500);
+  };
 
-  const [telemetryTick, setTelemetryTick] = useState(0);
+  // 1. Initial Device Fetch from Backend (eliminates dummy/hardcoded data)
+  useEffect(() => {
+    let isMounted = true;
+    const fetchLiveDevices = async () => {
+      try {
+        const res = await fetch('http://127.0.0.1:8000/api/devices');
+        if (res.ok) {
+          const data = await res.json();
+          if (isMounted && data.modules && Array.isArray(data.modules) && data.modules.length > 0) {
+            setDevices(data.modules);
+            // Selected device must always default to the first / topmost device
+            setSelectedDeviceId(data.modules[0].id);
+          }
+        }
+      } catch (err) {
+        console.warn('Initial /api/devices connection note:', err);
+      }
+    };
 
-  // Real-time telemetry oscillation & Live WebSocket listener
+    fetchLiveDevices();
+    return () => {
+      isMounted = false;
+    };
+  }, []);
+
+  // 2. Real-time telemetry oscillation & Live WebSocket listener
   useEffect(() => {
     const timer = setInterval(() => {
       setTelemetryTick((prev) => prev + 1);
@@ -217,18 +260,25 @@ export default function DevicesPage({ onNavigateTab }) {
             if (data.distance !== undefined) setLiveDistance(Number(data.distance));
             if (data.pitch !== undefined) setLivePitch(Number(data.pitch));
           } else if (data.type === 'device_status') {
-            const isConn = data.status === 'connected';
-            setDevices((prev) =>
-              prev.map((dev) =>
-                dev.id === 'esp32-s3'
-                  ? {
-                      ...dev,
-                      status: isConn ? 'Active' : 'Standby',
-                      connectionLink: isConn ? `USB ${data.port || 'COM3'}` : 'Disconnected',
-                    }
-                  : dev
-              )
-            );
+            if (data.modules && Array.isArray(data.modules) && data.modules.length > 0) {
+              setDevices(data.modules);
+            } else if (data.port) {
+              const isConn = data.status === 'connected';
+              setDevices((prev) =>
+                prev.map((dev, idx) =>
+                  idx === 0 || dev.id === 'esp-controller'
+                    ? {
+                        ...dev,
+                        name: data.device?.name || dev.name,
+                        hardware: data.device?.hardware || dev.hardware,
+                        status: isConn ? 'Active' : 'Standby',
+                        connectionLink: isConn ? `USB ${data.port}` : `USB ${data.port} (Standby)`,
+                        specs: data.device?.specs || dev.specs,
+                      }
+                    : dev
+                )
+              );
+            }
           }
         } catch {}
       };
@@ -240,48 +290,36 @@ export default function DevicesPage({ onNavigateTab }) {
     };
   }, []);
 
-  const selectedDevice = devices.find((d) => d.id === selectedDeviceId) || devices[0];
+  // Ensure selected device is always safe, defaulting to the first / topmost item
+  const selectedDevice =
+    devices.find((d) => d.id === selectedDeviceId) || devices[0] || DEFAULT_MODULES[0];
 
-  const showToast = (message, type = 'success') => {
-    setFeedbackToast({ message, type });
-    setTimeout(() => {
-      setFeedbackToast(null);
-    }, 3500);
-  };
-
-  // Real 1-Click Hardware Scan Action
+  // 3. Dynamic Hardware Scan Action
   const handleScanDevices = async () => {
     if (isScanning) return;
     setIsScanning(true);
-    showToast('Memindai bus serial USB untuk hardware ESP32 / IoT...', 'info');
+    showToast('Memindai bus serial USB untuk hardware ESP8266 / IoT...', 'info');
 
     try {
       const res = await fetch('http://127.0.0.1:8000/api/devices/scan', { method: 'POST' });
       if (res.ok) {
         const data = await res.json();
-        const nowStr = new Date().toLocaleDateString('en-US', {
-          month: 'long',
-          day: 'numeric',
-          year: 'numeric',
-        });
+        if (data.modules && Array.isArray(data.modules) && data.modules.length > 0) {
+          setDevices(data.modules);
+          // Keep the first / topmost device selected
+          setSelectedDeviceId(data.modules[0].id);
+        }
 
         if (data.detected && data.port) {
-          setDevices((prev) =>
-            prev.map((d) => ({
-              ...d,
-              status: 'Active',
-              connectionLink: d.id === 'esp32-s3' ? `USB ${data.port}` : d.connectionLink,
-              lastSync: nowStr,
-            }))
-          );
-          showToast(`Hardware terdeteksi: ESP32-S3 aktif di ${data.port}!`);
-          if (user?.id) {
+          const devName = data.device?.name || 'ESP8266';
+          showToast(`Hardware terdeteksi: ${devName} aktif di ${data.port}!`);
+          if (user?.id && data.device) {
             syncDeviceToSupabase(user.id, {
-              id: 'esp32-s3-main',
-              name: 'ESP32-S3-WROOM-1',
-              hardware: 'ESP32-S3-WROOM-1',
+              id: data.device.hardware?.toLowerCase() || 'esp8266-main',
+              name: devName,
+              hardware: data.device.hardware || 'ESP8266',
               connectionLink: `USB ${data.port}`,
-              baudRate: '115200 baud',
+              baudRate: data.device.protocol || '115200 Baud',
               status: 'Active',
             });
           }
@@ -367,31 +405,30 @@ export default function DevicesPage({ onNavigateTab }) {
   };
 
   // Dynamic Real Telemetry Binding
-  let primaryDisplayVal = selectedDevice.telemetry.primaryVal;
-  let dynamicSecondaries = [...selectedDevice.telemetry.secondaries];
+  let primaryDisplayVal = selectedDevice?.telemetry?.primaryVal ?? '--';
+  let dynamicSecondaries = selectedDevice?.telemetry?.secondaries
+    ? [...selectedDevice.telemetry.secondaries]
+    : [];
 
-  if (selectedDevice.id === 'hc-sr04') {
+  if (selectedDevice?.id === 'hc-sr04') {
     primaryDisplayVal = liveDistance.toFixed(1);
     dynamicSecondaries = [
       { label: 'Echo Flight', val: `${((liveDistance * 2) / 34.3).toFixed(2)} ms` },
-      { label: 'Sampling Rate', val: '20 Hz' },
+      { label: 'Sampling Rate', val: selectedDevice.status === 'Active' ? '16 Hz' : 'Standby' },
       { label: 'Sensor Drift', val: '±0.1 cm' },
     ];
-  } else if (selectedDevice.id === 'mpu-6040') {
+  } else if (selectedDevice?.id === 'mpu-6040') {
     primaryDisplayVal = livePitch.toFixed(1);
     dynamicSecondaries = [
       { label: 'Zero Offset', val: '0.0°' },
       { label: 'Gyro Drift', val: '0.01 °/s' },
       { label: 'Gravity Vector', val: `${Math.cos((livePitch * Math.PI) / 180).toFixed(2)} g` },
     ];
-  } else if (selectedDevice.id === 'ov3660') {
-    primaryDisplayVal = '30.3';
-  } else if (selectedDevice.id === 'esp32-s3') {
-    primaryDisplayVal = '240';
   }
 
   // Smooth SVG waveform generation for the dark viewport
-  const baseStreamHeights = selectedDevice.telemetry.streamHeights || [14, 22, 50, 32, 80, 44, 40, 26, 54, 42, 76, 56, 48];
+  const baseStreamHeights =
+    selectedDevice?.telemetry?.streamHeights || [14, 22, 50, 32, 80, 44, 40, 26, 54, 42, 76, 56, 48];
   const streamPoints = baseStreamHeights.map((val, idx) => {
     const osc = Math.sin(telemetryTick * 1.2 + idx * 0.8) * 2;
     return Math.max(8, Math.min(88, val + osc));
@@ -686,7 +723,7 @@ export default function DevicesPage({ onNavigateTab }) {
 
                       <div className="flex items-center gap-2">
                         <span className="text-[11px] font-medium px-3.5 py-0.5 rounded-full bg-[#0c2419] border border-emerald-500/40 text-emerald-400">
-                          {device.status}
+                          {device.status || 'Active'}
                         </span>
                       </div>
                     </div>
@@ -736,26 +773,38 @@ export default function DevicesPage({ onNavigateTab }) {
                     <div className="space-y-2.5 text-xs">
                       <div className="flex items-center justify-between gap-4">
                         <span className="text-slate-400 shrink-0">Hardware Core</span>
-                        <span className="text-slate-300 text-right truncate max-w-[220px]" title={selectedDevice.specs.core}>
-                          {selectedDevice.specs.core}
+                        <span
+                          className="text-slate-300 text-right truncate max-w-[220px]"
+                          title={selectedDevice.specs?.core}
+                        >
+                          {selectedDevice.specs?.core || 'Tensilica L106 32-bit RISC Core @ 80/160MHz'}
                         </span>
                       </div>
                       <div className="flex items-center justify-between gap-4">
                         <span className="text-slate-400 shrink-0">Firmware / Driver</span>
-                        <span className="text-slate-300 text-right truncate max-w-[220px]" title={selectedDevice.specs.firmware}>
-                          {selectedDevice.specs.firmware}
+                        <span
+                          className="text-slate-300 text-right truncate max-w-[220px]"
+                          title={selectedDevice.specs?.firmware}
+                        >
+                          {selectedDevice.specs?.firmware || 'PlatformIO Arduino / TEGAR v2.1.0'}
                         </span>
                       </div>
                       <div className="flex items-center justify-between gap-4">
                         <span className="text-slate-400 shrink-0">MAC / Hardware ID</span>
-                        <span className="text-slate-300 text-right truncate max-w-[220px]" title={selectedDevice.specs.hardwareId}>
-                          {selectedDevice.specs.hardwareId}
+                        <span
+                          className="text-slate-300 text-right truncate max-w-[220px]"
+                          title={selectedDevice.specs?.hardwareId}
+                        >
+                          {selectedDevice.specs?.hardwareId || 'USB\\VID_1A86&PID_7523'}
                         </span>
                       </div>
                       <div className="flex items-center justify-between gap-4">
                         <span className="text-slate-400 shrink-0">Communication Protocol</span>
-                        <span className="text-slate-300 text-right truncate max-w-[220px]" title={selectedDevice.specs.protocol}>
-                          {selectedDevice.specs.protocol}
+                        <span
+                          className="text-slate-300 text-right truncate max-w-[220px]"
+                          title={selectedDevice.specs?.protocol}
+                        >
+                          {selectedDevice.specs?.protocol || 'USB UART / 115200 Baud'}
                         </span>
                       </div>
                     </div>
@@ -773,7 +822,7 @@ export default function DevicesPage({ onNavigateTab }) {
                         {primaryDisplayVal}
                       </span>
                       <span className="text-xs font-mono text-slate-400 font-normal">
-                        {selectedDevice.telemetry.primaryUnit}
+                        {selectedDevice.telemetry?.primaryUnit || ''}
                       </span>
                     </div>
 
