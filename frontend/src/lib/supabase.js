@@ -16,200 +16,12 @@ export const isSupabaseConfigured = () => {
   );
 };
 
-// Fallback Local Mock Client for seamless demonstration if Supabase env is not configured yet
-class MockSupabaseClient {
-  constructor() {
-    this.storageKey = 'tegar_mock_session';
-    this.profilesKey = 'tegar_mock_profiles';
-    this.devicesKey = 'tegar_mock_devices';
-    this.calibrationKey = 'tegar_mock_calibration';
-    this.eventsKey = 'tegar_mock_events';
-    this.subscribers = new Set();
-  }
+// Local storage keys for resilient offline queuing
+const OFFLINE_TELEMETRY_QUEUE_KEY = 'tegar_offline_telemetry_queue';
+const OFFLINE_AUDIT_QUEUE_KEY = 'tegar_offline_audit_queue';
 
-  _getSession() {
-    try {
-      const data = localStorage.getItem(this.storageKey);
-      return data ? JSON.parse(data) : null;
-    } catch {
-      return null;
-    }
-  }
-
-  _setSession(session) {
-    if (session) {
-      localStorage.setItem(this.storageKey, JSON.stringify(session));
-    } else {
-      localStorage.removeItem(this.storageKey);
-    }
-    this._notify(session ? 'SIGNED_IN' : 'SIGNED_OUT', session);
-  }
-
-  _notify(event, session) {
-    this.subscribers.forEach((cb) => {
-      try {
-        cb(event, session);
-      } catch (err) {
-        console.error('Mock auth callback error', err);
-      }
-    });
-  }
-
-  get auth() {
-    const self = this;
-    return {
-      async signInWithPassword({ email, password }) {
-        await new Promise((r) => setTimeout(r, 450));
-        if (!email || !password) {
-          return { data: { user: null, session: null }, error: { message: 'Email dan kata sandi wajib diisi.' } };
-        }
-        if (password.length < 6) {
-          return { data: { user: null, session: null }, error: { message: 'Kata sandi minimal 6 karakter.' } };
-        }
-
-        let profiles = {};
-        try {
-          profiles = JSON.parse(localStorage.getItem(self.profilesKey) || '{}');
-        } catch {
-          profiles = {};
-        }
-
-        const user = {
-          id: `usr_${btoa(email).slice(0, 12)}`,
-          email,
-          user_metadata: {
-            full_name: profiles[email]?.full_name || email.split('@')[0],
-          },
-          created_at: new Date().toISOString(),
-        };
-
-        const session = {
-          access_token: `mock_jwt_${Date.now()}`,
-          token_type: 'bearer',
-          user,
-        };
-
-        self._setSession(session);
-        return { data: { user, session }, error: null };
-      },
-
-      async signUp({ email, password, options }) {
-        await new Promise((r) => setTimeout(r, 550));
-        if (!email || !password) {
-          return { data: { user: null, session: null }, error: { message: 'Email dan kata sandi wajib diisi.' } };
-        }
-
-        const fullName = options?.data?.full_name || email.split('@')[0];
-        const user = {
-          id: `usr_${btoa(email).slice(0, 12)}`,
-          email,
-          user_metadata: { full_name: fullName },
-          created_at: new Date().toISOString(),
-        };
-
-        try {
-          const profiles = JSON.parse(localStorage.getItem(self.profilesKey) || '{}');
-          profiles[email] = { id: user.id, email, full_name: fullName, created_at: new Date().toISOString() };
-          localStorage.setItem(self.profilesKey, JSON.stringify(profiles));
-        } catch (e) {
-          console.warn('Failed saving mock profile', e);
-        }
-
-        const session = {
-          access_token: `mock_jwt_${Date.now()}`,
-          token_type: 'bearer',
-          user,
-        };
-
-        self._setSession(session);
-        return { data: { user, session }, error: null };
-      },
-
-      async signOut() {
-        self._setSession(null);
-        return { error: null };
-      },
-
-      async getSession() {
-        const session = self._getSession();
-        return { data: { session }, error: null };
-      },
-
-      async getUser() {
-        const session = self._getSession();
-        return { data: { user: session?.user || null }, error: null };
-      },
-
-      onAuthStateChange(callback) {
-        self.subscribers.add(callback);
-        const session = self._getSession();
-        if (session) {
-          callback('INITIAL_SESSION', session);
-        }
-        return {
-          data: {
-            subscription: {
-              unsubscribe: () => {
-                self.subscribers.delete(callback);
-              },
-            },
-          },
-        };
-      },
-    };
-  }
-
-  from(tableName) {
-    const self = this;
-    return {
-      select() {
-        return {
-          eq(column, val) {
-            return {
-              order() {
-                return {
-                  limit() {
-                    return Promise.resolve({ data: [], error: null });
-                  },
-                };
-              },
-              single() {
-                return Promise.resolve({ data: null, error: null });
-              },
-            };
-          },
-          order() {
-            return {
-              limit() {
-                return Promise.resolve({ data: [], error: null });
-              },
-            };
-          },
-          limit() {
-            return Promise.resolve({ data: [], error: null });
-          },
-        };
-      },
-      upsert(record) {
-        return Promise.resolve({ data: record, error: null });
-      },
-      insert(record) {
-        return Promise.resolve({ data: record, error: null });
-      },
-      update(record) {
-        return {
-          eq() {
-            return Promise.resolve({ data: record, error: null });
-          },
-        };
-      },
-    };
-  }
-}
-
-// Instantiate live or fallback client
+// Instantiate live Supabase client
 let clientInstance = null;
-
 if (isSupabaseConfigured()) {
   try {
     clientInstance = createClient(supabaseUrl, supabaseAnonKey, {
@@ -221,35 +33,36 @@ if (isSupabaseConfigured()) {
     });
     console.info('⚡ [TEGAR] Supabase live client connected.');
   } catch (err) {
-    console.warn('⚠️ [TEGAR] Failed to initialize live Supabase client, falling back to mock client.', err);
-    clientInstance = new MockSupabaseClient();
+    console.warn('⚠️ [TEGAR] Failed to initialize live Supabase client:', err);
   }
-} else {
-  console.info('ℹ️ [TEGAR] Supabase credentials not set in .env. Initializing local reactive client.');
-  clientInstance = new MockSupabaseClient();
 }
 
 export const supabase = clientInstance;
 
-/**
- * Upsert user profile to public.profiles table
- */
+// =========================================================================
+// 1. User Profiles (`public.profiles`)
+// =========================================================================
+
 export async function syncUserProfile(user, additionalData = {}) {
-  if (!user || !user.id) return null;
-  const fullName = additionalData.full_name || user.user_metadata?.full_name || user.email?.split('@')[0] || 'User';
+  if (!user || !user.id || !supabase) return null;
+  const fullName =
+    additionalData.full_name ||
+    user.user_metadata?.full_name ||
+    user.email?.split('@')[0] ||
+    'Operator';
 
   try {
-    const { data, error } = await supabase
-      .from('profiles')
-      .upsert({
+    const { data, error } = await supabase.from('profiles').upsert(
+      {
         id: user.id,
         email: user.email,
         full_name: fullName,
         updated_at: new Date().toISOString(),
-        ...additionalData,
-      }, { onConflict: 'id' });
+      },
+      { onConflict: 'id' }
+    );
 
-    if (error) console.warn('Note: profiles table sync:', error.message);
+    if (error) console.warn('profiles upsert note:', error.message);
     return data;
   } catch (err) {
     console.warn('Error during syncUserProfile:', err);
@@ -257,70 +70,517 @@ export async function syncUserProfile(user, additionalData = {}) {
   }
 }
 
-/**
- * Fetch and upsert device metadata to Supabase
- */
-export async function syncDeviceToSupabase(userId, deviceData) {
-  if (!userId || !deviceData) return null;
-  try {
-    const { data, error } = await supabase
-      .from('devices')
-      .upsert({
-        user_id: userId,
-        device_uid: deviceData.id || deviceData.device_uid,
-        name: deviceData.name,
-        hardware_type: deviceData.hardware || deviceData.hardware_type || 'NodeMCU ESP8266',
-        connection_link: deviceData.connectionLink || deviceData.connection_link || 'USB COM3',
-        baud_rate: deviceData.baudRate || deviceData.baud_rate || '115200 baud',
-        status: deviceData.status || 'Active',
-        specs: deviceData.specs || {},
-        last_sync: new Date().toISOString(),
-      }, { onConflict: 'user_id,device_uid' });
+// =========================================================================
+// 2. Hardware Devices (`public.devices`)
+// =========================================================================
 
-    if (error) console.warn('syncDeviceToSupabase note:', error.message);
-    return data;
+export async function getOrCreateUserDevice(userId, deviceDetails = {}) {
+  if (!userId || !supabase) return null;
+  const devName = deviceDetails.name || deviceDetails.device_name || 'NodeMCU ESP8266';
+
+  try {
+    // 1. Check existing device
+    const { data: existing } = await supabase
+      .from('devices')
+      .select('*')
+      .eq('user_id', userId)
+      .limit(1);
+
+    if (existing && existing.length > 0) {
+      return existing[0];
+    }
+
+    // 2. Insert new device
+    const { data: inserted, error } = await supabase
+      .from('devices')
+      .insert({
+        user_id: userId,
+        device_name: devName,
+        is_active: true,
+      })
+      .select()
+      .single();
+
+    if (error) {
+      console.warn('devices insert note:', error.message);
+      return null;
+    }
+    return inserted;
   } catch (err) {
-    console.warn('Error syncing device to Supabase:', err);
+    console.warn('Error in getOrCreateUserDevice:', err);
     return null;
   }
 }
 
-/**
- * Fetch audit logs / events for user
- */
-export async function fetchAuditEvents(userId, limit = 20) {
+export async function syncDeviceToSupabase(userId, deviceDetails = {}) {
+  if (!userId || !supabase) return null;
+  const devName = deviceDetails.name || deviceDetails.device_name || 'ESP32-S3-WROOM-1';
   try {
-    let query = supabase.from('telemetry_events').select('*').order('created_at', { ascending: false }).limit(limit);
-    if (userId) query = query.eq('user_id', userId);
-    const { data, error } = await query;
-    if (error) return [];
-    return data || [];
+    const { data: existing } = await supabase
+      .from('devices')
+      .select('id')
+      .eq('user_id', userId)
+      .limit(1);
+
+    if (existing && existing.length > 0) {
+      const { data, error } = await supabase
+        .from('devices')
+        .update({
+          device_name: devName,
+          is_active: deviceDetails.status !== 'Standby',
+        })
+        .eq('id', existing[0].id);
+      return data;
+    }
+
+    const { data, error } = await supabase.from('devices').insert({
+      user_id: userId,
+      device_name: devName,
+      is_active: deviceDetails.status !== 'Standby',
+    });
+    return data;
+  } catch (err) {
+    console.warn('syncDeviceToSupabase note:', err);
+    return null;
+  }
+}
+
+export async function saveCalibrationOffset(userId, calibrationData = {}) {
+  if (!calibrationData) return null;
+  try {
+    localStorage.setItem(
+      `tegar_calibration_${userId || 'default'}`,
+      JSON.stringify(calibrationData)
+    );
+    return true;
+  } catch (err) {
+    console.warn('saveCalibrationOffset note:', err);
+    return false;
+  }
+}
+
+// =========================================================================
+// 3. Monitoring Sessions (`public.sessions`)
+// =========================================================================
+
+export async function createMonitoringSession(userId, deviceId = null) {
+  if (!userId || !supabase) return null;
+  try {
+    const { data, error } = await supabase
+      .from('sessions')
+      .insert({
+        user_id: userId,
+        device_id: deviceId,
+        start_time: new Date().toISOString(),
+        status: 'ACTIVE',
+        compliance_rate: 100.0,
+      })
+      .select()
+      .single();
+
+    if (error) {
+      console.warn('createMonitoringSession note:', error.message);
+      // Fallback: Notify backend to create session
+      try {
+        const res = await fetch('http://127.0.0.1:8000/api/sessions/start', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ user_id: userId }),
+        });
+        if (res.ok) {
+          const bData = await res.json();
+          return { id: bData.session_id, user_id: userId, status: 'ACTIVE' };
+        }
+      } catch {}
+      return null;
+    }
+
+    // Notify backend WebSocket of active session ID
+    try {
+      fetch('http://127.0.0.1:8000/api/sessions/start', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ user_id: userId, device_id: deviceId }),
+      }).catch(() => {});
+    } catch {}
+
+    return data;
+  } catch (err) {
+    console.warn('Error in createMonitoringSession:', err);
+    return null;
+  }
+}
+
+export async function closeMonitoringSession(
+  sessionId,
+  durationSeconds = 0,
+  complianceRate = 100.0,
+  status = 'COMPLETED'
+) {
+  if (!sessionId) return null;
+  const payload = {
+    end_time: new Date().toISOString(),
+    total_duration_seconds: Math.max(0, Math.round(durationSeconds)),
+    compliance_rate: Math.min(100, Math.max(0, Number(complianceRate.toFixed(2)))),
+    status: status || 'COMPLETED',
+  };
+
+  // Try via frontend Supabase client
+  if (supabase) {
+    try {
+      await supabase.from('sessions').update(payload).eq('id', sessionId);
+    } catch (err) {
+      console.warn('closeMonitoringSession supabase direct update note:', err);
+    }
+  }
+
+  // Also notify backend API (to ensure server state is synchronized)
+  try {
+    await fetch('http://127.0.0.1:8000/api/sessions/close', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        session_id: sessionId,
+        total_duration_seconds: payload.total_duration_seconds,
+        compliance_rate: payload.compliance_rate,
+        status: payload.status,
+      }),
+      keepalive: true, // Enables delivery even during page unload
+    });
+  } catch {}
+
+  return payload;
+}
+
+// =========================================================================
+// 4. Telemetry Logs Batching & Offline Resilience (`public.telemetry_logs`)
+// =========================================================================
+
+function getOfflineTelemetryQueue() {
+  try {
+    const raw = localStorage.getItem(OFFLINE_TELEMETRY_QUEUE_KEY);
+    return raw ? JSON.parse(raw) : [];
   } catch {
     return [];
   }
 }
 
-/**
- * Save ergonomic zero-point calibration to Supabase
- */
-export async function saveCalibrationOffset(userId, calibrationData) {
-  if (!userId) return null;
+function saveOfflineTelemetryQueue(queue) {
+  try {
+    // Keep at most 500 items in offline buffer to preserve localStorage
+    const trimmed = queue.slice(-500);
+    localStorage.setItem(OFFLINE_TELEMETRY_QUEUE_KEY, JSON.stringify(trimmed));
+  } catch {}
+}
+
+export async function insertTelemetryLogsBatch(sessionId, points) {
+  if (!sessionId || !Array.isArray(points) || points.length === 0) return false;
+
+  const validPoints = points
+    .filter((p) => p && p.distance !== null && p.distance !== undefined && p.pitch !== null && p.pitch !== undefined)
+    .map((p) => ({
+      session_id: sessionId,
+      distance: Number(Number(p.distance).toFixed(2)),
+      pitch: Number(Number(p.pitch).toFixed(2)),
+      postur_status: p.postur_status || p.status || 'AMAN',
+      ai_fps: Number(Number(p.ai_fps || 0.0).toFixed(1)),
+      created_at: p.created_at || new Date().toISOString(),
+    }));
+
+  if (validPoints.length === 0) return true;
+
+  // 1. Try writing via Supabase directly
+  let success = false;
+  if (supabase && navigator.onLine) {
+    try {
+      const { error } = await supabase.from('telemetry_logs').insert(validPoints);
+      if (!error) {
+        success = true;
+      } else {
+        console.warn('Supabase telemetry_logs insert error:', error.message);
+      }
+    } catch {
+      success = false;
+    }
+  }
+
+  // 2. If direct Supabase failed or offline, try backend gateway batch proxy
+  if (!success) {
+    try {
+      const res = await fetch('http://127.0.0.1:8000/api/telemetry/log-batch', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ session_id: sessionId, points: validPoints }),
+      });
+      if (res.ok) success = true;
+    } catch {}
+  }
+
+  // 3. Offline Resilience: Store to local queue for automatic background retry
+  if (!success) {
+    const queue = getOfflineTelemetryQueue();
+    queue.push(...validPoints);
+    saveOfflineTelemetryQueue(queue);
+    console.info(`📦 [OFFLINE] Queued ${validPoints.length} telemetry points locally for sync.`);
+  }
+
+  return success;
+}
+
+// =========================================================================
+// 5. Posture Audit Logs (`public.posture_audit_logs`)
+// =========================================================================
+
+function getOfflineAuditQueue() {
+  try {
+    const raw = localStorage.getItem(OFFLINE_AUDIT_QUEUE_KEY);
+    return raw ? JSON.parse(raw) : [];
+  } catch {
+    return [];
+  }
+}
+
+function saveOfflineAuditQueue(queue) {
+  try {
+    const trimmed = queue.slice(-100);
+    localStorage.setItem(OFFLINE_AUDIT_QUEUE_KEY, JSON.stringify(trimmed));
+  } catch {}
+}
+
+export async function insertPostureAuditLog(
+  sessionId,
+  eventType,
+  description,
+  severity = 'WARNING'
+) {
+  if (!sessionId) return false;
+  const record = {
+    session_id: sessionId,
+    event_type: eventType,
+    description: description,
+    severity: severity || 'WARNING',
+    created_at: new Date().toISOString(),
+  };
+
+  let success = false;
+  if (supabase && navigator.onLine) {
+    try {
+      const { error } = await supabase.from('posture_audit_logs').insert(record);
+      if (!error) success = true;
+    } catch {
+      success = false;
+    }
+  }
+
+  if (!success) {
+    try {
+      const res = await fetch('http://127.0.0.1:8000/api/audit/log', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(record),
+      });
+      if (res.ok) success = true;
+    } catch {}
+  }
+
+  if (!success) {
+    const queue = getOfflineAuditQueue();
+    queue.push(record);
+    saveOfflineAuditQueue(queue);
+  }
+
+  return success;
+}
+
+// =========================================================================
+// Automatic Offline Queue Flush Worker
+// =========================================================================
+
+export async function flushOfflineQueues() {
+  if (!navigator.onLine || !supabase) return;
+
+  // 1. Flush telemetry queue
+  const telemQueue = getOfflineTelemetryQueue();
+  if (telemQueue.length > 0) {
+    try {
+      const chunk = telemQueue.slice(0, 50);
+      const { error } = await supabase.from('telemetry_logs').insert(chunk);
+      if (!error) {
+        const remaining = telemQueue.slice(50);
+        saveOfflineTelemetryQueue(remaining);
+        console.info(`🔄 [SYNC] Flushed ${chunk.length} offline telemetry logs.`);
+      }
+    } catch {}
+  }
+
+  // 2. Flush audit queue
+  const auditQueue = getOfflineAuditQueue();
+  if (auditQueue.length > 0) {
+    try {
+      const { error } = await supabase.from('posture_audit_logs').insert(auditQueue);
+      if (!error) {
+        saveOfflineAuditQueue([]);
+        console.info(`🔄 [SYNC] Flushed ${auditQueue.length} offline audit logs.`);
+      }
+    } catch {}
+  }
+}
+
+// Setup background flush listeners
+if (typeof window !== 'undefined') {
+  window.addEventListener('online', () => {
+    console.info('🌐 [ONLINE] Connection restored. Flushing offline queues...');
+    flushOfflineQueues();
+  });
+  setInterval(flushOfflineQueues, 15000);
+}
+
+// =========================================================================
+// 6. AI Analytics Summary (`public.ai_analytics_summary`)
+// =========================================================================
+
+export async function fetchAiAnalyticsSummary(userId, summaryDate = null) {
+  if (!userId || !supabase) return null;
+  const targetDate = summaryDate || new Date().toISOString().split('T')[0];
+
   try {
     const { data, error } = await supabase
-      .from('calibration_settings')
-      .upsert({
-        user_id: userId,
-        baseline_distance: calibrationData.baseline_distance || 50.0,
-        distance_offset: calibrationData.distance_offset || 0.0,
-        pitch_offset: calibrationData.pitch_offset || 0.0,
-        is_calibrated: true,
-        last_calibrated_at: new Date().toISOString(),
-      }, { onConflict: 'user_id' });
+      .from('ai_analytics_summary')
+      .select('*')
+      .eq('user_id', userId)
+      .eq('summary_date', targetDate)
+      .maybeSingle();
 
-    if (error) console.warn('saveCalibrationOffset note:', error.message);
+    if (!error && data) return data;
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+export async function upsertAiAnalyticsSummary(userId, summaryData) {
+  if (!userId || !supabase || !summaryData) return null;
+  const targetDate = summaryData.summary_date || new Date().toISOString().split('T')[0];
+
+  try {
+    const { data, error } = await supabase.from('ai_analytics_summary').upsert(
+      {
+        user_id: userId,
+        summary_date: targetDate,
+        peak_fatigue_start: summaryData.peak_fatigue_start || '10:00:00',
+        peak_fatigue_end: summaryData.peak_fatigue_end || '12:00:00',
+        total_bahaya_count: summaryData.total_bahaya_count || 0,
+        average_pitch: summaryData.average_pitch ? Number(summaryData.average_pitch.toFixed(2)) : null,
+        recommendation_text: summaryData.recommendation_text || '',
+        updated_at: new Date().toISOString(),
+      },
+      { onConflict: 'user_id,summary_date' }
+    );
+
+    if (error) console.warn('upsertAiAnalyticsSummary note:', error.message);
     return data;
   } catch (err) {
-    console.warn('Error saving calibration to Supabase:', err);
+    console.warn('Error in upsertAiAnalyticsSummary:', err);
+    return null;
+  }
+}
+
+// =========================================================================
+// Aggregation Helper for Insights Calculation
+// =========================================================================
+
+export async function fetchTelemetryAggregations(userId, timeFilter = 'today') {
+  if (!userId || !supabase) return null;
+
+  try {
+    // 1. Fetch sessions for user
+    let dateThreshold = new Date();
+    if (timeFilter === '7d') {
+      dateThreshold.setDate(dateThreshold.getDate() - 7);
+    } else if (timeFilter === '30d') {
+      dateThreshold.setDate(dateThreshold.getDate() - 30);
+    } else {
+      dateThreshold.setHours(0, 0, 0, 0);
+    }
+
+    const { data: userSessions } = await supabase
+      .from('sessions')
+      .select('id, start_time, end_time, total_duration_seconds, compliance_rate, status')
+      .eq('user_id', userId)
+      .gte('start_time', dateThreshold.toISOString());
+
+    if (!userSessions || userSessions.length === 0) {
+      return null;
+    }
+
+    const sessionIds = userSessions.map((s) => s.id);
+
+    // 2. Fetch telemetry logs for these sessions
+    const { data: logs } = await supabase
+      .from('telemetry_logs')
+      .select('distance, pitch, postur_status, ai_fps, created_at')
+      .in('session_id', sessionIds)
+      .order('created_at', { ascending: true });
+
+    if (!logs || logs.length === 0) {
+      return null;
+    }
+
+    // 3. Compute Real Metrics
+    const totalCount = logs.length;
+    const amanCount = logs.filter((l) => l.postur_status === 'AMAN').length;
+    const waspadaCount = logs.filter((l) => l.postur_status === 'WASPADA').length;
+    const bahayaCount = logs.filter((l) => l.postur_status === 'BAHAYA').length;
+
+    const complianceRate = totalCount > 0 ? (amanCount / totalCount) * 100 : 100;
+    const avgPitch = logs.reduce((sum, l) => sum + Number(l.pitch || 0), 0) / totalCount;
+    const avgDistance = logs.reduce((sum, l) => sum + Number(l.distance || 0), 0) / totalCount;
+
+    // Hourly Distribution for Peak Fatigue
+    const hourlyBuckets = {};
+    for (let h = 8; h <= 20; h++) {
+      const hStr = h < 10 ? `0${h}.00` : `${h}.00`;
+      hourlyBuckets[hStr] = { safe: 0, warning: 0, danger: 0, count: 0, pitches: [], distances: [] };
+    }
+
+    logs.forEach((log) => {
+      const d = new Date(log.created_at);
+      const h = d.getHours();
+      const hStr = h < 10 ? `0${h}.00` : `${h}.00`;
+      if (hourlyBuckets[hStr]) {
+        hourlyBuckets[hStr].count++;
+        hourlyBuckets[hStr].pitches.push(Number(log.pitch));
+        hourlyBuckets[hStr].distances.push(Number(log.distance));
+        if (log.postur_status === 'AMAN') hourlyBuckets[hStr].safe++;
+        else if (log.postur_status === 'WASPADA') hourlyBuckets[hStr].warning++;
+        else if (log.postur_status === 'BAHAYA') hourlyBuckets[hStr].danger++;
+      }
+    });
+
+    // Find peak fatigue hour
+    let maxDanger = -1;
+    let peakHour = '10.00';
+    Object.keys(hourlyBuckets).forEach((h) => {
+      if (hourlyBuckets[h].danger > maxDanger) {
+        maxDanger = hourlyBuckets[h].danger;
+        peakHour = h;
+      }
+    });
+
+    return {
+      totalCount,
+      amanCount,
+      waspadaCount,
+      bahayaCount,
+      complianceRate: Number(complianceRate.toFixed(1)),
+      avgPitch: Number(avgPitch.toFixed(1)),
+      avgDistance: Number(avgDistance.toFixed(1)),
+      hourlyBuckets,
+      peakHour,
+      logsCount: logs.length,
+    };
+  } catch (err) {
+    console.warn('Error computing telemetry aggregations:', err);
     return null;
   }
 }

@@ -21,7 +21,7 @@ import {
 import { useAuth } from '../../context/AuthContext';
 import { syncDeviceToSupabase } from '../../lib/supabase';
 
-// Helper to get formatted date string dynamically (e.g., "October 31, 2026")
+// Helper to get formatted date string dynamically (e.g., "October 29, 2026")
 const getFormattedDate = () => {
   return new Date().toLocaleDateString('en-US', {
     month: 'long',
@@ -30,31 +30,30 @@ const getFormattedDate = () => {
   });
 };
 
-// Dynamic fallback template matching backend get_dynamic_modules()
+// Default hardware modules matching exact reference image layout & styling
 const DEFAULT_MODULES = [
   {
     id: 'esp-controller',
-    name: 'NodeMCU ESP8266',
-    hardware: 'ESP8266',
+    name: 'ESP32-S3-WROOM-1',
+    hardware: 'ESP32-S3-WROOM-1',
     iconType: 'cpu',
     connectionLink: 'USB COM3',
-    lastSync: getFormattedDate(),
+    lastSync: 'October 29, 2026',
     status: 'Active',
     specs: {
-      core: 'Tensilica L106 32-bit RISC Core @ 80/160MHz',
+      core: 'Xtensa® Dual-Core 32-bit LX7 @ 240MHz',
       firmware: 'PlatformIO Arduino / TEGAR v2.1.0',
-      hardwareId: 'USB\\VID_1A86&PID_7523 (COM3)',
-      protocol: 'USB UART / 115200 Baud',
+      hardwareId: 'USB\\VID_303A&PID_1001 (COM3)',
+      protocol: 'High-Speed CDC Serial / 115200 Baud',
     },
     telemetry: {
-      primaryVal: 160,
+      primaryVal: 240,
       primaryUnit: 'MHz',
       secondaries: [
-        { label: 'Free Heap', val: '42.8 KB' },
-        { label: 'Serial Latency', val: '1.1 ms' },
+        { label: 'Free Heap', val: '384 KB' },
+        { label: 'Serial Latency', val: '0.8 ms' },
         { label: 'Core Voltage', val: '3.30 V' },
       ],
-      streamHeights: [25, 40, 70, 45, 85, 60, 50, 35, 75, 55, 90, 65, 50],
     },
   },
   {
@@ -63,7 +62,7 @@ const DEFAULT_MODULES = [
     hardware: 'HC-SR04',
     iconType: 'ruler',
     connectionLink: 'GPIO Digital Link',
-    lastSync: getFormattedDate(),
+    lastSync: 'October 29, 2026',
     status: 'Active',
     specs: {
       core: 'Piezoelectric Ultrasonic Transducer (40kHz)',
@@ -72,14 +71,13 @@ const DEFAULT_MODULES = [
       protocol: 'Time-of-Flight (ToF) Digital Sonic Pulse',
     },
     telemetry: {
-      primaryVal: 49.5,
+      primaryVal: null,
       primaryUnit: 'cm',
       secondaries: [
-        { label: 'Echo Flight', val: '2.89 ms' },
-        { label: 'Sampling Rate', val: '16 Hz' },
+        { label: 'Echo Flight', val: '--' },
+        { label: 'Sampling Rate', val: 'Standby' },
         { label: 'Sensor Drift', val: '±0.1 cm' },
       ],
-      streamHeights: [12, 20, 52, 34, 76, 42, 38, 28, 52, 40, 78, 58, 48],
     },
   },
   {
@@ -88,7 +86,7 @@ const DEFAULT_MODULES = [
     hardware: 'MPU-6040',
     iconType: 'compass',
     connectionLink: 'GPIO Digital Link',
-    lastSync: getFormattedDate(),
+    lastSync: 'October 29, 2026',
     status: 'Active',
     specs: {
       core: 'InvenSense 6-Axis MotionTracking IMU (Gyro + Accel)',
@@ -97,14 +95,13 @@ const DEFAULT_MODULES = [
       protocol: 'I2C Fast Mode @ 400 kbps',
     },
     telemetry: {
-      primaryVal: 6.3,
+      primaryVal: null,
       primaryUnit: '°',
       secondaries: [
         { label: 'Zero Offset', val: '0.0°' },
         { label: 'Gyro Drift', val: '0.01 °/s' },
-        { label: 'Gravity Vector', val: '0.99 g' },
+        { label: 'Gravity Vector', val: '--' },
       ],
-      streamHeights: [15, 26, 46, 30, 82, 46, 42, 24, 56, 44, 72, 52, 44],
     },
   },
   {
@@ -113,7 +110,7 @@ const DEFAULT_MODULES = [
     hardware: 'OV3660',
     iconType: 'video',
     connectionLink: 'GPIO Digital Link',
-    lastSync: getFormattedDate(),
+    lastSync: 'October 29, 2026',
     status: 'Active',
     specs: {
       core: 'OmniVision 1/5" CMOS 3MP Image S...',
@@ -129,7 +126,6 @@ const DEFAULT_MODULES = [
         { label: 'Pose Latency', val: '22 ms' },
         { label: 'Keypoints', val: '33 / 33 Locked' },
       ],
-      streamHeights: [14, 22, 50, 32, 80, 44, 40, 26, 54, 42, 76, 56, 48],
     },
   },
 ];
@@ -150,20 +146,20 @@ export default function DevicesPage({ onNavigateTab }) {
   const [isScanning, setIsScanning] = useState(false);
   const [feedbackToast, setFeedbackToast] = useState(null);
 
-  // Connected IoT hardware modules: Initialized with dynamic defaults, updated from /api/devices
+  // Connected IoT hardware modules: Initialized with reference layout, updated dynamically from backend
   const [devices, setDevices] = useState(DEFAULT_MODULES);
 
-  // Selected device ID: ALWAYS defaults to the first / topmost device in the list
+  // Selected device ID: defaults to topmost device or selected card
   const [selectedDeviceId, setSelectedDeviceId] = useState('esp-controller');
 
   // Inline editing state for module names
   const [editingId, setEditingId] = useState(null);
   const [editingName, setEditingName] = useState('');
 
-  // Live telemetry state for hardware modules
-  const [liveDistance, setLiveDistance] = useState(49.5);
-  const [livePitch, setLivePitch] = useState(6.3);
-  const [telemetryTick, setTelemetryTick] = useState(0);
+  // Live telemetry state for hardware modules (null = waiting for real data)
+  const [liveDistance, setLiveDistance] = useState(null);
+  const [livePitch, setLivePitch] = useState(null);
+  const [hardwareConnected, setHardwareConnected] = useState(false);
 
   // Sync theme changes with DOM and localStorage
   const toggleTheme = () => {
@@ -218,7 +214,7 @@ export default function DevicesPage({ onNavigateTab }) {
     }, 3500);
   };
 
-  // 1. Initial Device Fetch from Backend (eliminates dummy/hardcoded data)
+  // 1. Initial Device Fetch from Backend
   useEffect(() => {
     let isMounted = true;
     const fetchLiveDevices = async () => {
@@ -228,8 +224,9 @@ export default function DevicesPage({ onNavigateTab }) {
           const data = await res.json();
           if (isMounted && data.modules && Array.isArray(data.modules) && data.modules.length > 0) {
             setDevices(data.modules);
-            // Selected device must always default to the first / topmost device
+            // Default to first / topmost device
             setSelectedDeviceId(data.modules[0].id);
+            setHardwareConnected(data.is_connected || false);
           }
         }
       } catch (err) {
@@ -243,12 +240,8 @@ export default function DevicesPage({ onNavigateTab }) {
     };
   }, []);
 
-  // 2. Real-time telemetry oscillation & Live WebSocket listener
+  // 2. Real-time telemetry & Live WebSocket listener (Zero Simulation Data)
   useEffect(() => {
-    const timer = setInterval(() => {
-      setTelemetryTick((prev) => prev + 1);
-    }, 1500);
-
     const wsUrl = `ws://${window.location.hostname || '127.0.0.1'}:8000/ws/telemetry`;
     let ws = null;
     try {
@@ -257,13 +250,23 @@ export default function DevicesPage({ onNavigateTab }) {
         try {
           const data = JSON.parse(event.data);
           if (data.type === 'telemetry') {
-            if (data.distance !== undefined) setLiveDistance(Number(data.distance));
-            if (data.pitch !== undefined) setLivePitch(Number(data.pitch));
+            if (data.distance !== undefined && data.distance !== null) {
+              setLiveDistance(Number(data.distance));
+            }
+            if (data.pitch !== undefined && data.pitch !== null) {
+              setLivePitch(Number(data.pitch));
+            }
+            if (data.mode === 'HARDWARE') {
+              setHardwareConnected(true);
+            } else if (data.mode === 'STANDBY') {
+              setHardwareConnected(false);
+            }
           } else if (data.type === 'device_status') {
+            const isConn = data.status === 'connected';
+            setHardwareConnected(isConn);
             if (data.modules && Array.isArray(data.modules) && data.modules.length > 0) {
               setDevices(data.modules);
             } else if (data.port) {
-              const isConn = data.status === 'connected';
               setDevices((prev) =>
                 prev.map((dev, idx) =>
                   idx === 0 || dev.id === 'esp-controller'
@@ -285,12 +288,11 @@ export default function DevicesPage({ onNavigateTab }) {
     } catch {}
 
     return () => {
-      clearInterval(timer);
       if (ws) ws.close();
     };
   }, []);
 
-  // Ensure selected device is always safe, defaulting to the first / topmost item
+  // Safe selected device reference
   const selectedDevice =
     devices.find((d) => d.id === selectedDeviceId) || devices[0] || DEFAULT_MODULES[0];
 
@@ -298,7 +300,7 @@ export default function DevicesPage({ onNavigateTab }) {
   const handleScanDevices = async () => {
     if (isScanning) return;
     setIsScanning(true);
-    showToast('Memindai bus serial USB untuk hardware ESP8266 / IoT...', 'info');
+    showToast('Memindai bus serial USB untuk hardware ESP...', 'info');
 
     try {
       const res = await fetch('http://127.0.0.1:8000/api/devices/scan', { method: 'POST' });
@@ -306,24 +308,25 @@ export default function DevicesPage({ onNavigateTab }) {
         const data = await res.json();
         if (data.modules && Array.isArray(data.modules) && data.modules.length > 0) {
           setDevices(data.modules);
-          // Keep the first / topmost device selected
           setSelectedDeviceId(data.modules[0].id);
         }
 
         if (data.detected && data.port) {
-          const devName = data.device?.name || 'ESP8266';
+          const devName = data.device?.name || 'ESP';
+          setHardwareConnected(true);
           showToast(`Hardware terdeteksi: ${devName} aktif di ${data.port}!`);
           if (user?.id && data.device) {
             syncDeviceToSupabase(user.id, {
-              id: data.device.hardware?.toLowerCase() || 'esp8266-main',
+              id: data.device.hardware?.toLowerCase() || 'esp-main',
               name: devName,
-              hardware: data.device.hardware || 'ESP8266',
+              hardware: data.device.hardware || 'ESP',
               connectionLink: `USB ${data.port}`,
               baudRate: data.device.protocol || '115200 Baud',
               status: 'Active',
             });
           }
         } else {
+          setHardwareConnected(false);
           showToast(
             `Pemindaian selesai: Ditemukan ${data.ports_found || 0} port. Sambungkan kabel Micro USB untuk hardware live.`,
             'info'
@@ -411,51 +414,26 @@ export default function DevicesPage({ onNavigateTab }) {
     : [];
 
   if (selectedDevice?.id === 'hc-sr04') {
-    primaryDisplayVal = liveDistance.toFixed(1);
+    primaryDisplayVal = liveDistance !== null ? liveDistance.toFixed(1) : '--';
     dynamicSecondaries = [
-      { label: 'Echo Flight', val: `${((liveDistance * 2) / 34.3).toFixed(2)} ms` },
-      { label: 'Sampling Rate', val: selectedDevice.status === 'Active' ? '16 Hz' : 'Standby' },
+      {
+        label: 'Echo Flight',
+        val: liveDistance !== null ? `${((liveDistance * 2) / 34.3).toFixed(2)} ms` : '--',
+      },
+      { label: 'Sampling Rate', val: hardwareConnected ? '16 Hz' : 'Standby' },
       { label: 'Sensor Drift', val: '±0.1 cm' },
     ];
   } else if (selectedDevice?.id === 'mpu-6040') {
-    primaryDisplayVal = livePitch.toFixed(1);
+    primaryDisplayVal = livePitch !== null ? livePitch.toFixed(1) : '--';
     dynamicSecondaries = [
       { label: 'Zero Offset', val: '0.0°' },
       { label: 'Gyro Drift', val: '0.01 °/s' },
-      { label: 'Gravity Vector', val: `${Math.cos((livePitch * Math.PI) / 180).toFixed(2)} g` },
+      {
+        label: 'Gravity Vector',
+        val: livePitch !== null ? `${Math.cos((livePitch * Math.PI) / 180).toFixed(2)} g` : '--',
+      },
     ];
   }
-
-  // Smooth SVG waveform generation for the dark viewport
-  const baseStreamHeights =
-    selectedDevice?.telemetry?.streamHeights || [14, 22, 50, 32, 80, 44, 40, 26, 54, 42, 76, 56, 48];
-  const streamPoints = baseStreamHeights.map((val, idx) => {
-    const osc = Math.sin(telemetryTick * 1.2 + idx * 0.8) * 2;
-    return Math.max(8, Math.min(88, val + osc));
-  });
-
-  const svgWidth = 440;
-  const svgHeight = 110;
-  const baselineY = 96;
-  const stepX = svgWidth / (streamPoints.length - 1);
-
-  const streamCoords = streamPoints.map((val, idx) => {
-    const x = idx * stepX;
-    const y = baselineY - (val / 100) * (baselineY - 12);
-    return { x, y };
-  });
-
-  const streamPathD = streamCoords.reduce((acc, pt, i, arr) => {
-    if (i === 0) return `M ${pt.x} ${pt.y}`;
-    const prev = arr[i - 1];
-    const cp1x = prev.x + (pt.x - prev.x) / 2;
-    const cp1y = prev.y;
-    const cp2x = prev.x + (pt.x - prev.x) / 2;
-    const cp2y = pt.y;
-    return `${acc} C ${cp1x} ${cp1y}, ${cp2x} ${cp2y}, ${pt.x} ${pt.y}`;
-  }, '');
-
-  const streamAreaD = `${streamPathD} L ${svgWidth} ${baselineY} L 0 ${baselineY} Z`;
 
   return (
     <div
@@ -524,7 +502,6 @@ export default function DevicesPage({ onNavigateTab }) {
               title="Notifications"
             >
               <Bell className="w-4 h-4" />
-              <span className="absolute top-2.5 right-2.5 w-2 h-2 rounded-full bg-red-500 ring-2 ring-[#0c0d14]" />
             </button>
           </div>
 
@@ -657,7 +634,7 @@ export default function DevicesPage({ onNavigateTab }) {
 
           {/* Balanced 2-Column Bento-Grid: Left Modules List & Right Dynamic Inspector */}
           <div className="w-full grid grid-cols-1 lg:grid-cols-12 gap-6 items-stretch">
-            {/* LEFT: Dynamic Hardware Modules List (4 Modules) */}
+            {/* LEFT: Hardware Modules List (4 Modules) */}
             <div className="lg:col-span-7 flex flex-col gap-3.5 h-full">
               {devices.map((device) => {
                 const isSelected = selectedDeviceId === device.id;
@@ -670,7 +647,7 @@ export default function DevicesPage({ onNavigateTab }) {
                     className={`rounded-3xl p-6 sm:p-7 border transition-all duration-200 cursor-pointer relative flex flex-col justify-between flex-1 ${
                       isDark
                         ? isSelected
-                          ? 'bg-[#10121d] border-[#9764E9] ring-1 ring-[#9764E9]/30 text-white shadow-xl shadow-purple-950/20'
+                          ? 'bg-[#10121d] border-[#9764E9] ring-1 ring-[#9764E9]/40 text-white shadow-xl shadow-purple-950/20'
                           : 'bg-[#10121d] border-[#1f2233] text-white shadow-xl shadow-black/20 hover:border-[#2d3148]'
                         : isSelected
                         ? 'bg-white/95 border-[#9764E9] ring-1 ring-purple-500/20 text-slate-800 shadow-xl'
@@ -777,7 +754,7 @@ export default function DevicesPage({ onNavigateTab }) {
                           className="text-slate-300 text-right truncate max-w-[220px]"
                           title={selectedDevice.specs?.core}
                         >
-                          {selectedDevice.specs?.core || 'Tensilica L106 32-bit RISC Core @ 80/160MHz'}
+                          {selectedDevice.specs?.core || 'Xtensa® Dual-Core 32-bit LX7 @ 240MHz'}
                         </span>
                       </div>
                       <div className="flex items-center justify-between gap-4">
@@ -795,7 +772,7 @@ export default function DevicesPage({ onNavigateTab }) {
                           className="text-slate-300 text-right truncate max-w-[220px]"
                           title={selectedDevice.specs?.hardwareId}
                         >
-                          {selectedDevice.specs?.hardwareId || 'USB\\VID_1A86&PID_7523'}
+                          {selectedDevice.specs?.hardwareId || 'SCCB_ADDR_0x78 (Cam DVP 16-Pin)'}
                         </span>
                       </div>
                       <div className="flex items-center justify-between gap-4">
@@ -804,7 +781,7 @@ export default function DevicesPage({ onNavigateTab }) {
                           className="text-slate-300 text-right truncate max-w-[220px]"
                           title={selectedDevice.specs?.protocol}
                         >
-                          {selectedDevice.specs?.protocol || 'USB UART / 115200 Baud'}
+                          {selectedDevice.specs?.protocol || 'DMA Parallel / MJPEG 30FPS'}
                         </span>
                       </div>
                     </div>
@@ -838,18 +815,9 @@ export default function DevicesPage({ onNavigateTab }) {
                   </div>
                 </div>
 
-                {/* Clean Dark Viewport Box */}
-                <div className="w-full rounded-2xl bg-[#06070d] border border-[#161826] h-44 mt-6 overflow-hidden relative flex items-center justify-center p-3">
-                  <svg viewBox={`0 0 ${svgWidth} ${svgHeight}`} className="w-full h-full overflow-visible" preserveAspectRatio="none">
-                    <defs>
-                      <linearGradient id="streamGrad" x1="0" y1="0" x2="0" y2="1">
-                        <stop offset="0%" stopColor="#9764E9" stopOpacity="0.3" />
-                        <stop offset="100%" stopColor="#9764E9" stopOpacity="0.0" />
-                      </linearGradient>
-                    </defs>
-                    <path d={streamAreaD} fill="url(#streamGrad)" />
-                    <path d={streamPathD} fill="none" stroke="#9764E9" strokeWidth="2" strokeLinecap="round" />
-                  </svg>
+                {/* Clean Dark Viewport Box (Matching Exact Reference Image without artificial SVG waves) */}
+                <div className="w-full rounded-2xl bg-[#06070d] border border-[#161826] h-48 mt-6 overflow-hidden relative flex items-center justify-center p-3 select-none">
+                  {/* Empty dark viewport matching reference image */}
                 </div>
               </div>
             </div>

@@ -4,8 +4,8 @@ import time
 import json
 import re
 import math
+import uuid
 import asyncio
-import random
 import logging
 from typing import List, Optional, Dict, Any
 from contextlib import asynccontextmanager
@@ -64,6 +64,27 @@ class CalibrationRequest(BaseModel):
     user_id: Optional[str] = None
     target_distance: Optional[float] = 50.0 # Standard eye-screen distance baseline
 
+class SessionStartRequest(BaseModel):
+    user_id: str
+    device_name: Optional[str] = "NodeMCU ESP8266"
+    mac_address: Optional[str] = None
+
+class SessionCloseRequest(BaseModel):
+    session_id: str
+    total_duration_seconds: Optional[int] = 0
+    compliance_rate: Optional[float] = 100.0
+    status: Optional[str] = "COMPLETED"
+
+class TelemetryBatchRequest(BaseModel):
+    session_id: str
+    points: List[Dict[str, Any]]
+
+class PostureAuditRequest(BaseModel):
+    session_id: str
+    event_type: str # TRANSITION_TO_BAHAYA | BUZZER_TRIGGERED | USER_WARNING
+    description: str
+    severity: str = "WARNING" # INFO | WARNING | CRITICAL
+
 # =========================================================================
 # Ergonomic Classification & Status Computation
 # =========================================================================
@@ -86,17 +107,19 @@ def compute_status(distance: float, pitch: float) -> str:
 class ConnectionManager:
     def __init__(self):
         self.active_connections: List[WebSocket] = []
+        self.active_session_id: Optional[str] = None
+        self.active_user_id: Optional[str] = None
         
-        # Telemetry State
+        # Telemetry State (Zero Simulation Data Mode)
         self.latest_telemetry: Dict[str, Any] = {
-            "distance": 49.5,
-            "pitch": 6.3,
-            "raw_distance": 49.5,
-            "raw_pitch": 6.3,
-            "status": "AMAN",
+            "distance": None,
+            "pitch": None,
+            "raw_distance": None,
+            "raw_pitch": None,
+            "status": "STANDBY",
             "timestamp": round(time.time() * 1000, 2),
-            "mode": "SIMULATOR", # "HARDWARE" | "SIMULATOR"
-            "device": "Standby Simulator"
+            "mode": "STANDBY", # "HARDWARE" | "STANDBY"
+            "device": "Menunggu Perangkat Terhubung"
         }
         
         # Calibration Offsets (Zero-Point Baseline)
@@ -108,9 +131,8 @@ class ConnectionManager:
             "last_calibrated_at": None
         }
 
-        # 60-second sliding history buffer (1 entry per second)
+        # Sliding history buffer (Only populated by real hardware frames)
         self.history_buffer: List[Dict[str, Any]] = []
-        self._init_history_buffer()
 
         # In-memory recent events/alerts log
         self.recent_events: List[Dict[str, Any]] = [
@@ -118,22 +140,46 @@ class ConnectionManager:
                 "id": 1,
                 "time": time.strftime("%H:%M:%S"),
                 "badge": "SYSTEM",
-                "desc": "TEGAR IoT Gateway initialized (Plug-and-Play ready)"
+                "desc": "TEGAR IoT Gateway siap. Mode Real-Time Hardware aktif (Tanpa Simulasi)."
             }
         ]
 
-    def _init_history_buffer(self):
-        """Pre-fill 60-second history so real-time graph has continuous data immediately."""
-        now_ms = round(time.time() * 1000)
-        for i in range(60, 0, -1):
-            ts = now_ms - (i * 1000)
-            self.history_buffer.append({
-                "timestamp": ts,
-                "time": time.strftime("%H:%M:%S", time.localtime(ts / 1000)),
-                "distance": 49.5 + round(random.uniform(-1.0, 1.0), 1),
-                "pitch": 6.3 + round(random.uniform(-0.8, 0.8), 1),
-                "status": "AMAN"
-            })
+    async def set_standby_mode(self):
+        """Broadcasts standby state when hardware is unplugged or waiting."""
+        self.latest_telemetry = {
+            "distance": None,
+            "pitch": None,
+            "raw_distance": None,
+            "raw_pitch": None,
+            "status": "STANDBY",
+            "timestamp": round(time.time() * 1000, 2),
+            "mode": "STANDBY",
+            "device": "Menunggu Perangkat Terhubung"
+        }
+        await self.broadcast({
+            "type": "telemetry",
+            **self.latest_telemetry
+        })
+        await self.broadcast({
+            "type": "device_status",
+            "status": "disconnected",
+            "mode": "STANDBY",
+            "modules": get_dynamic_modules()
+        })
+
+    async def handle_abrupt_disconnect(self):
+        """Safely updates active session to INTERRUPTED if hardware is unplugged unexpectedly."""
+        if self.active_session_id and supabase_client:
+            try:
+                now_iso = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+                supabase_client.table("sessions").update({
+                    "end_time": now_iso,
+                    "status": "INTERRUPTED"
+                }).eq("id", self.active_session_id).execute()
+                logger.info(f"⚡ [PnP] Active session {self.active_session_id} marked as INTERRUPTED due to hardware disconnect.")
+            except Exception as e:
+                logger.debug(f"Abrupt session update notice: {e}")
+        self.active_session_id = None
 
     async def connect(self, websocket: WebSocket):
         await websocket.accept()
@@ -508,8 +554,8 @@ def get_dynamic_modules() -> List[Dict[str, Any]]:
     }
 
     # 2. Ultrasonic Sensor (HC-SR04)
-    cur_dist = manager.latest_telemetry.get("distance", 49.5)
-    echo_ms = round((cur_dist * 2) / 34.3, 2)
+    cur_dist = manager.latest_telemetry.get("distance")
+    echo_ms = round((cur_dist * 2) / 34.3, 2) if cur_dist is not None else None
     ultrasonic_module = {
         "id": "hc-sr04",
         "name": "HC-SR04",
@@ -525,10 +571,10 @@ def get_dynamic_modules() -> List[Dict[str, Any]]:
             "protocol": "Time-of-Flight (ToF) Digital Sonic Pulse",
         },
         "telemetry": {
-            "primaryVal": round(cur_dist, 1),
+            "primaryVal": round(cur_dist, 1) if cur_dist is not None else None,
             "primaryUnit": "cm",
             "secondaries": [
-                {"label": "Echo Flight", "val": f"{echo_ms} ms"},
+                {"label": "Echo Flight", "val": f"{echo_ms} ms" if echo_ms is not None else "--"},
                 {"label": "Sampling Rate", "val": "16 Hz" if is_hw else "Standby"},
                 {"label": "Sensor Drift", "val": "±0.1 cm"},
             ],
@@ -537,8 +583,8 @@ def get_dynamic_modules() -> List[Dict[str, Any]]:
     }
 
     # 3. Motion Sensor (MPU-6040 / MPU-6050)
-    cur_pitch = manager.latest_telemetry.get("pitch", 6.3)
-    grav_g = round(math.cos(cur_pitch * math.pi / 180), 2)
+    cur_pitch = manager.latest_telemetry.get("pitch")
+    grav_g = round(math.cos(cur_pitch * math.pi / 180), 2) if cur_pitch is not None else None
     motion_module = {
         "id": "mpu-6040",
         "name": "MPU-6040",
@@ -554,12 +600,12 @@ def get_dynamic_modules() -> List[Dict[str, Any]]:
             "protocol": "I2C Fast Mode @ 400 kbps",
         },
         "telemetry": {
-            "primaryVal": round(cur_pitch, 1),
+            "primaryVal": round(cur_pitch, 1) if cur_pitch is not None else None,
             "primaryUnit": "°",
             "secondaries": [
                 {"label": "Zero Offset", "val": "0.0°"},
                 {"label": "Gyro Drift", "val": "0.01 °/s"},
-                {"label": "Gravity Vector", "val": f"{grav_g} g"},
+                {"label": "Gravity Vector", "val": f"{grav_g} g" if grav_g is not None else "--"},
             ],
             "streamHeights": [15, 26, 46, 30, 82, 46, 42, 24, 56, 44, 72, 52, 44],
         }
@@ -701,80 +747,67 @@ async def pnp_hardware_watcher_loop():
                     hw_manager.current_port = None
                     hw_manager.device_info["status"] = "Disconnected"
 
-                    await manager.broadcast({
-                        "type": "device_status",
-                        "status": "disconnected",
-                        "modules": get_dynamic_modules()
-                    })
+                    # Abrupt Disconnection Handling: Safely mark active session as INTERRUPTED
+                    await manager.handle_abrupt_disconnect()
+                    await manager.set_standby_mode()
+
                     manager.recent_events.insert(0, {
                         "id": int(time.time() * 1000),
                         "time": time.strftime("%H:%M:%S"),
                         "badge": "SYSTEM",
-                        "desc": "Hardware USB dicabut. Berpindah ke Standby Simulator."
+                        "desc": "Hardware USB dicabut. Menunggu koneksi perangkat IoT fisik."
                     })
 
-            # Fallback Simulator when hardware is not plugged in
-            phase_step = (int(time.time() / 10)) % 3
-            if phase_step == 0:
-                target_dist = 50.0 + random.uniform(-2, 2)
-                target_pitch = 6.0 + random.uniform(-1, 1)
-            elif phase_step == 1:
-                target_dist = 32.0 + random.uniform(-3, 3)
-                target_pitch = 16.0 + random.uniform(-2, 2)
-            else:
-                target_dist = 12.0 + random.uniform(-2, 2)
-                target_pitch = 28.0 + random.uniform(-3, 3)
-
-            sim_dist += (target_dist - sim_dist) * 0.15
-            sim_pitch += (target_pitch - sim_pitch) * 0.15
-
-            await manager.update_telemetry(
-                raw_dist=sim_dist,
-                raw_pitch=sim_pitch,
-                mode="SIMULATOR",
-                device_name="TEGAR Simulator (Colok ESP8266 untuk Live)"
-            )
-            await asyncio.sleep(0.08)
+            # ZERO-SIMULATION: If hardware is not connected, stay in standby idle loop
+            if not hw_manager.is_connected:
+                if manager.latest_telemetry.get("mode") != "STANDBY":
+                    await manager.set_standby_mode()
+                await asyncio.sleep(1.0)
 
         except Exception as loop_err:
             logger.error(f"PnP Loop exception: {loop_err}")
             await asyncio.sleep(1.0)
 
 async def history_sampler_loop():
-    """Appends 1 entry per second to the 60-second sliding history buffer."""
+    """Appends 1 entry per second to the 60-second sliding history buffer ONLY when real hardware is streaming."""
     while True:
         try:
             now_ms = round(time.time() * 1000)
             cur = manager.latest_telemetry
-            manager.history_buffer.append({
-                "timestamp": now_ms,
-                "time": time.strftime("%H:%M:%S"),
-                "distance": cur["distance"],
-                "pitch": cur["pitch"],
-                "status": cur["status"]
-            })
-            if len(manager.history_buffer) > 60:
-                manager.history_buffer.pop(0)
+            # Only log real hardware data
+            if cur.get("mode") == "HARDWARE" and cur.get("distance") is not None:
+                manager.history_buffer.append({
+                    "timestamp": now_ms,
+                    "time": time.strftime("%H:%M:%S"),
+                    "distance": cur["distance"],
+                    "pitch": cur["pitch"],
+                    "status": cur["status"]
+                })
+                if len(manager.history_buffer) > 60:
+                    manager.history_buffer.pop(0)
             await asyncio.sleep(1.0)
         except Exception:
             await asyncio.sleep(1.0)
 
 async def supabase_batch_sync_loop():
-    """Throttled batch ingestion to Supabase every 5 seconds."""
+    """Throttled batch ingestion to Supabase public.telemetry_logs (Real-Time Hardware Only)."""
     while True:
-        await asyncio.sleep(5.0)
-        if not supabase_client:
+        await asyncio.sleep(2.0)
+        if not supabase_client or not manager.active_session_id:
             continue
         try:
             cur = manager.latest_telemetry
-            supabase_client.table("telemetry_logs").insert({
-                "distance": cur["distance"],
-                "pitch": cur["pitch"],
-                "status": cur["status"],
-                "device_uid": "tegar-esp8266-main"
-            }).execute()
+            # Strictly zero simulation: only save real hardware frames
+            if cur.get("mode") == "HARDWARE" and cur.get("distance") is not None:
+                supabase_client.table("telemetry_logs").insert({
+                    "session_id": manager.active_session_id,
+                    "distance": cur["distance"],
+                    "pitch": cur["pitch"],
+                    "postur_status": cur["status"],
+                    "ai_fps": 0.0
+                }).execute()
         except Exception as db_sync_err:
-            logger.debug(f"Supabase sync notice: {db_sync_err}")
+            logger.debug(f"Supabase batch sync notice: {db_sync_err}")
 
 # =========================================================================
 # Lifespan Management
@@ -999,6 +1032,121 @@ async def scan_devices_endpoint():
     }
 
 # =========================================================================
+# Session Lifecycle & Telemetry Ingestion Endpoints (Supabase 6 Tables)
+# =========================================================================
+
+@app.post("/api/sessions/start")
+async def start_session_endpoint(req: SessionStartRequest):
+    """Starts a monitoring session in public.sessions."""
+    session_id = str(uuid.uuid4())
+    manager.active_session_id = session_id
+    manager.active_user_id = req.user_id
+
+    if not supabase_client:
+        return {"success": True, "session_id": session_id, "mock": True}
+
+    try:
+        # 1. Get or create device
+        dev_res = supabase_client.table("devices").select("id").eq("user_id", req.user_id).limit(1).execute()
+        device_id = None
+        if dev_res.data and len(dev_res.data) > 0:
+            device_id = dev_res.data[0]["id"]
+        else:
+            new_dev = supabase_client.table("devices").insert({
+                "user_id": req.user_id,
+                "device_name": req.device_name or "NodeMCU ESP8266",
+                "is_active": True
+            }).execute()
+            if new_dev.data and len(new_dev.data) > 0:
+                device_id = new_dev.data[0]["id"]
+
+        # 2. Insert active session
+        sess_res = supabase_client.table("sessions").insert({
+            "id": session_id,
+            "user_id": req.user_id,
+            "device_id": device_id,
+            "status": "ACTIVE"
+        }).execute()
+
+        if sess_res.data and len(sess_res.data) > 0:
+            session_id = sess_res.data[0]["id"]
+
+        manager.active_session_id = session_id
+        logger.info(f"✨ [SESSION] Started new monitoring session {session_id} for user {req.user_id}")
+        return {"success": True, "session_id": session_id, "device_id": device_id}
+    except Exception as e:
+        logger.error(f"Error starting session in Supabase: {e}")
+        return {"success": True, "session_id": session_id, "warning": str(e)}
+
+@app.post("/api/sessions/close")
+async def close_session_endpoint(req: SessionCloseRequest):
+    """Closes an active session with final duration and compliance rate."""
+    if manager.active_session_id == req.session_id:
+        manager.active_session_id = None
+
+    if not supabase_client:
+        return {"success": True, "message": "Closed locally"}
+
+    try:
+        now_iso = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+        supabase_client.table("sessions").update({
+            "end_time": now_iso,
+            "total_duration_seconds": req.total_duration_seconds or 0,
+            "compliance_rate": round(req.compliance_rate or 100.0, 2),
+            "status": req.status or "COMPLETED"
+        }).eq("id", req.session_id).execute()
+        logger.info(f"🏁 [SESSION] Closed session {req.session_id} (Status: {req.status}, Compliance: {req.compliance_rate}%)")
+        return {"success": True, "message": "Session closed successfully"}
+    except Exception as e:
+        logger.error(f"Error closing session in Supabase: {e}")
+        return {"success": False, "error": str(e)}
+
+@app.post("/api/telemetry/log-batch")
+async def log_telemetry_batch_endpoint(req: TelemetryBatchRequest):
+    """Batch ingestion endpoint for buffered telemetry (1-2s window)."""
+    if not supabase_client or not req.points:
+        return {"success": True, "count": 0}
+
+    try:
+        now_iso = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+        records = [
+            {
+                "session_id": req.session_id,
+                "distance": round(float(p["distance"]), 2),
+                "pitch": round(float(p["pitch"]), 2),
+                "postur_status": p.get("postur_status", "AMAN"),
+                "ai_fps": round(float(p.get("ai_fps", 0.0)), 1),
+                "created_at": p.get("created_at") or now_iso
+            }
+            for p in req.points
+            if p.get("distance") is not None and p.get("pitch") is not None
+        ]
+        if records:
+            supabase_client.table("telemetry_logs").insert(records).execute()
+        return {"success": True, "inserted": len(records)}
+    except Exception as e:
+        logger.debug(f"Telemetry batch insert notice: {e}")
+        return {"success": False, "error": str(e)}
+
+@app.post("/api/audit/log")
+async def log_audit_endpoint(req: PostureAuditRequest):
+    """Inserts a posture incident into public.posture_audit_logs."""
+    if not supabase_client:
+        return {"success": True}
+
+    try:
+        supabase_client.table("posture_audit_logs").insert({
+            "session_id": req.session_id,
+            "event_type": req.event_type,
+            "description": req.description,
+            "severity": req.severity
+        }).execute()
+        return {"success": True}
+    except Exception as e:
+        logger.debug(f"Audit log insert notice: {e}")
+        return {"success": False, "error": str(e)}
+
+# =========================================================================
 # WebSocket Live Telemetry Endpoint
 # =========================================================================
 
@@ -1013,7 +1161,12 @@ async def websocket_telemetry_endpoint(websocket: WebSocket):
             try:
                 data = json.loads(text)
                 if isinstance(data, dict):
-                    if data.get("action") == "calibrate":
+                    action = data.get("action")
+                    if action == "set_session":
+                        manager.active_session_id = data.get("session_id")
+                        manager.active_user_id = data.get("user_id")
+                        logger.info(f"🔗 [WS] Bound active session: {manager.active_session_id}")
+                    elif action == "calibrate":
                         pass
                     else:
                         await manager.broadcast(data, sender=websocket)
@@ -1021,7 +1174,7 @@ async def websocket_telemetry_endpoint(websocket: WebSocket):
                 pass
     except WebSocketDisconnect:
         manager.disconnect(websocket)
-    except Exception as e:
+    except Exception:
         manager.disconnect(websocket)
 
 if __name__ == "__main__":

@@ -8,8 +8,10 @@ import {
   TrendingUp,
   Network,
   LogOut,
+  RefreshCw,
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
+import { fetchTelemetryAggregations, fetchAiAnalyticsSummary } from '../../lib/supabase';
 import PeakFatigueCard from './PeakFatigueCard';
 import AiInsightsCard from './AiInsightsCard';
 import ComplianceRateCard from './ComplianceRateCard';
@@ -30,6 +32,11 @@ export default function InsightsPage({ onNavigateTab }) {
 
   // Global Time Filter State: 'today' | '7d' | '30d'
   const [timeFilter, setTimeFilter] = useState('today');
+
+  // Real Aggregations and AI Summary from Supabase
+  const [aggregations, setAggregations] = useState(null);
+  const [aiSummary, setAiSummary] = useState(null);
+  const [isLoading, setIsLoading] = useState(true);
 
   // Sync theme changes with DOM and localStorage
   const toggleTheme = () => {
@@ -61,7 +68,7 @@ export default function InsightsPage({ onNavigateTab }) {
   const userName = profile?.full_name || user?.user_metadata?.full_name || 'Dzakii Luqman Faid';
   const userEmail = user?.email || 'dzakiluqman27@gmail.com';
 
-  // Navigation tab items strictly: Overview, Insights, Devices, Preferences
+  // Navigation tab items: Overview, Insights, Devices, Preferences
   const navTabs = ['Overview', 'Insights', 'Devices', 'Preferences'];
   const activeTab = 'Insights';
 
@@ -80,7 +87,32 @@ export default function InsightsPage({ onNavigateTab }) {
     }
   };
 
-  // Theming classes synchronized precisely with Dashboard reference
+  // Fetch real telemetry and AI summary from Supabase (Zero Simulation)
+  const loadRealAnalytics = async () => {
+    if (!user?.id) {
+      setIsLoading(false);
+      return;
+    }
+    setIsLoading(true);
+    try {
+      const [aggData, sumData] = await Promise.all([
+        fetchTelemetryAggregations(user.id, timeFilter),
+        fetchAiAnalyticsSummary(user.id),
+      ]);
+      setAggregations(aggData);
+      setAiSummary(sumData);
+    } catch (err) {
+      console.warn('Error loading real analytics:', err);
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    loadRealAnalytics();
+  }, [user?.id, timeFilter]);
+
+  // Theming classes synchronized with dashboard tokens
   const theme = {
     bg: isDark ? 'bg-[#090d16]' : 'bg-[#f4f6fa]',
     text: isDark ? 'text-white' : 'text-slate-900',
@@ -107,13 +139,9 @@ export default function InsightsPage({ onNavigateTab }) {
     <div
       className={`min-h-screen ${theme.bg} ${theme.text} font-['Poppins'] transition-colors duration-300 flex flex-col p-4 sm:p-6 lg:p-8 select-none`}
     >
-      {/* =========================================
-          TOP HEADER BAR (Global Consistency)
-      ========================================== */}
+      {/* TOP HEADER BAR */}
       <header className="w-full flex flex-col md:flex-row items-center justify-between gap-4 mb-8">
-        {/* Left: Brand Logo + Pill Tabs */}
         <div className="flex items-center gap-4 sm:gap-6 flex-wrap w-full md:w-auto">
-          {/* TEGAR Logo with Gradient Background */}
           <div className="w-11 h-11 rounded-full overflow-hidden flex items-center justify-center bg-gradient-to-br from-[#28293F] to-[#9764E9] shadow-md shadow-[#9764E9]/20 shrink-0 border border-purple-400/20">
             {!logoError ? (
               <img
@@ -127,7 +155,6 @@ export default function InsightsPage({ onNavigateTab }) {
             )}
           </div>
 
-          {/* Navigation Pill Tabs - Clean Rounded Pills with "Insights" Active */}
           <nav className="flex items-center gap-2.5 p-0.5">
             {navTabs.map((tab) => {
               const isActive = tab === activeTab;
@@ -148,9 +175,7 @@ export default function InsightsPage({ onNavigateTab }) {
           </nav>
         </div>
 
-        {/* Right Action Cluster: Notifications, Theme Switcher, Profile Badge */}
         <div className="flex items-center gap-3 sm:gap-4 ml-auto relative">
-          {/* Notification Bell */}
           <div className="relative">
             <button
               onClick={() => {
@@ -161,38 +186,9 @@ export default function InsightsPage({ onNavigateTab }) {
               title="Notifications"
             >
               <Bell className="w-4 h-4" />
-              {/* Red unread dot */}
-              <span className="absolute top-2.5 right-2.5 w-2 h-2 rounded-full bg-red-500 ring-2 ring-[#0c0d14]" />
             </button>
-
-            {/* Notifications Dropdown */}
-            {isNotificationsOpen && (
-              <div
-                className={`absolute right-0 mt-2 w-72 rounded-2xl border p-3 z-50 animate-in fade-in slide-in-from-top-2 duration-150 ${theme.dropdown}`}
-              >
-                <div className="flex items-center justify-between pb-2 border-b border-slate-800/40 mb-2">
-                  <span className="text-xs font-semibold">System Notifications</span>
-                  <span className="text-[10px] text-purple-400 font-mono">2 New</span>
-                </div>
-                <div className="space-y-2 text-xs">
-                  <div className="p-2 rounded-xl bg-[#9764E9]/10 border border-[#9764E9]/30 text-purple-300">
-                    <p className="font-medium text-[11px]">Peak Fatigue Alert</p>
-                    <p className="text-[10px] text-slate-400 mt-0.5">
-                      Slouch risk forecasted between 10.00 – 12.00 WIB
-                    </p>
-                  </div>
-                  <div className="p-2 rounded-xl bg-emerald-500/10 border border-emerald-500/30 text-emerald-300">
-                    <p className="font-medium text-[11px]">Optimal Compliance</p>
-                    <p className="text-[10px] text-slate-400 mt-0.5">
-                      Daily safe posture maintained at 92.4%
-                    </p>
-                  </div>
-                </div>
-              </div>
-            )}
           </div>
 
-          {/* Dark Mode / Light Mode Switcher Toggle */}
           <div
             onClick={toggleTheme}
             className={`w-[72px] h-10 rounded-full border flex items-center p-1 cursor-pointer transition-all duration-300 relative select-none ${
@@ -200,7 +196,6 @@ export default function InsightsPage({ onNavigateTab }) {
             }`}
             title={isDark ? 'Switch to Light Mode' : 'Switch to Dark Mode'}
           >
-            {/* Sliding Pill */}
             <div
               className={`w-8 h-8 rounded-full bg-gradient-to-r from-[#28293F] to-[#9764E9] flex items-center justify-center text-white shadow-md transform transition-transform duration-300 ease-out ${
                 isDark ? 'translate-x-0' : 'translate-x-[32px]'
@@ -212,8 +207,6 @@ export default function InsightsPage({ onNavigateTab }) {
                 <Sun className="w-4 h-4 text-amber-300" />
               )}
             </div>
-
-            {/* Inactive Side Icons */}
             <div className="absolute inset-0 flex items-center justify-between px-2.5 pointer-events-none">
               <Moon
                 className={`w-3.5 h-3.5 transition-opacity ${
@@ -228,7 +221,6 @@ export default function InsightsPage({ onNavigateTab }) {
             </div>
           </div>
 
-          {/* User Profile Dropdown Pill */}
           <div className="relative">
             <div
               onClick={() => {
@@ -247,7 +239,6 @@ export default function InsightsPage({ onNavigateTab }) {
               <ChevronDown className="w-3.5 h-3.5 text-slate-400 ml-1" />
             </div>
 
-            {/* User Dropdown Menu */}
             {isProfileOpen && (
               <div
                 className={`absolute right-0 mt-2 w-56 rounded-2xl border p-2 z-50 animate-in fade-in slide-in-from-top-2 duration-150 ${theme.dropdown}`}
@@ -269,17 +260,13 @@ export default function InsightsPage({ onNavigateTab }) {
         </div>
       </header>
 
-      {/* =========================================
-          MAIN LAYOUT: LEFT SIDEBAR + BENTO GRID
-      ========================================== */}
+      {/* MAIN CONTENT AREA */}
       <div className="w-full flex flex-col lg:flex-row gap-6 items-start">
-        {/* Left Vertical Pill Sidebar matching Dashboard */}
+        {/* Left Vertical Pill Sidebar */}
         <aside
           className={`hidden lg:flex w-16 rounded-[34px] border ${theme.sidebar} backdrop-blur-md flex-col items-center justify-between py-6 self-stretch min-h-[580px] shrink-0 transition-all`}
         >
-          {/* Top Nav Icons */}
           <div className="flex flex-col items-center gap-4">
-            {/* Dashboard Icon */}
             <button
               onClick={() => handleTabClick('Dashboard')}
               className="w-11 h-11 rounded-full text-slate-400 hover:text-white hover:bg-slate-800/40 flex items-center justify-center transition-all cursor-pointer"
@@ -288,7 +275,6 @@ export default function InsightsPage({ onNavigateTab }) {
               <LayoutGrid className="w-5 h-5" />
             </button>
 
-            {/* Insights Icon: Active Gradient Pill */}
             <div
               className="w-12 h-12 rounded-full bg-gradient-to-br from-[#28293F] to-[#9764E9] border border-purple-400/30 text-white flex items-center justify-center shadow-lg shadow-[#9764E9]/30 cursor-pointer transition-transform hover:scale-105"
               title="Insights & Analytics"
@@ -296,7 +282,6 @@ export default function InsightsPage({ onNavigateTab }) {
               <TrendingUp className="w-5 h-5 text-white" />
             </div>
 
-            {/* Devices Icon */}
             <button
               onClick={() => handleTabClick('Devices')}
               className="w-11 h-11 rounded-full text-slate-400 hover:text-white hover:bg-slate-800/40 flex items-center justify-center transition-all cursor-pointer"
@@ -306,7 +291,6 @@ export default function InsightsPage({ onNavigateTab }) {
             </button>
           </div>
 
-          {/* Bottom Logout Icon */}
           <button
             onClick={signOut}
             title="Logout dari Akun"
@@ -318,9 +302,7 @@ export default function InsightsPage({ onNavigateTab }) {
 
         {/* Main Insights Content Area */}
         <div className="flex-1 w-full flex flex-col gap-6">
-          {/* ====================================================
-              PAGE TITLE & SUBTITLE + GLOBAL TIME FILTER TABS
-          ==================================================== */}
+          {/* Page Heading & Time Filter Tabs */}
           <div className="w-full flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-1">
             <div>
               <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-white">
@@ -331,53 +313,85 @@ export default function InsightsPage({ onNavigateTab }) {
               </p>
             </div>
 
-            {/* Global Filter Tabs: [ Today ] [ Last 7 days ] [ 30 days ] */}
-            <div className={`flex items-center gap-2 p-1 rounded-full border ${theme.sidebar} backdrop-blur-md self-start sm:self-auto`}>
-              {[
-                { id: 'today', label: 'Today' },
-                { id: '7d', label: 'Last 7 days' },
-                { id: '30d', label: '30 days' },
-              ].map((tab) => {
-                const isSelected = timeFilter === tab.id;
-                return (
-                  <button
-                    key={tab.id}
-                    onClick={() => setTimeFilter(tab.id)}
-                    className={`px-4 sm:px-5 py-1.5 rounded-full text-xs sm:text-sm font-medium transition-all duration-200 cursor-pointer whitespace-nowrap ${
-                      isSelected
-                        ? 'bg-gradient-to-r from-[#28293F] to-[#9764E9] text-white shadow-md shadow-[#9764E9]/30 border border-purple-400/20'
-                        : 'text-slate-400 hover:text-white'
-                    }`}
-                  >
-                    {tab.label}
-                  </button>
-                );
-              })}
+            <div className="flex items-center gap-3">
+              {/* Refresh Button */}
+              <button
+                onClick={loadRealAnalytics}
+                disabled={isLoading}
+                className="p-2 rounded-full border border-slate-800 bg-[#13141f] text-slate-400 hover:text-white transition-colors cursor-pointer disabled:opacity-50"
+                title="Refresh Analytics from Supabase"
+              >
+                <RefreshCw className={`w-4 h-4 ${isLoading ? 'animate-spin text-purple-400' : ''}`} />
+              </button>
+
+              {/* Time Filter Tabs: [ Today ] [ Last 7 days ] [ 30 days ] */}
+              <div className={`flex items-center gap-2 p-1 rounded-full border ${theme.sidebar} backdrop-blur-md self-start sm:self-auto`}>
+                {[
+                  { id: 'today', label: 'Today' },
+                  { id: '7d', label: 'Last 7 days' },
+                  { id: '30d', label: '30 days' },
+                ].map((tab) => {
+                  const isSelected = timeFilter === tab.id;
+                  return (
+                    <button
+                      key={tab.id}
+                      onClick={() => setTimeFilter(tab.id)}
+                      className={`px-4 sm:px-5 py-1.5 rounded-full text-xs sm:text-sm font-medium transition-all duration-200 cursor-pointer whitespace-nowrap ${
+                        isSelected
+                          ? 'bg-gradient-to-r from-[#28293F] to-[#9764E9] text-white shadow-md shadow-[#9764E9]/30 border border-purple-400/20'
+                          : 'text-slate-400 hover:text-white'
+                      }`}
+                    >
+                      {tab.label}
+                    </button>
+                  );
+                })}
+              </div>
             </div>
           </div>
 
-          {/* ====================================================
-              BENTO-GRID 2x2 ANALYTICS ARCHITECTURE
-          ==================================================== */}
+          {/* Bento-Grid 2x2 Analytics Architecture */}
           <div className="w-full grid grid-cols-1 lg:grid-cols-12 gap-6 items-stretch">
-            {/* ROW 1 - TOP LEFT: Peak Fatigue Hours Prediction (col-span-7) */}
+            {/* ROW 1 - TOP LEFT: Peak Fatigue Hours Prediction */}
             <div className="lg:col-span-7 h-full">
-              <PeakFatigueCard timeFilter={timeFilter} isDark={isDark} />
+              <PeakFatigueCard
+                timeFilter={timeFilter}
+                isDark={isDark}
+                aggregations={aggregations}
+                aiSummary={aiSummary}
+                isLoading={isLoading}
+              />
             </div>
 
-            {/* ROW 1 - TOP RIGHT: AI Actionable Insights (col-span-5) */}
+            {/* ROW 1 - TOP RIGHT: AI Actionable Insights */}
             <div className="lg:col-span-5 h-full">
-              <AiInsightsCard timeFilter={timeFilter} isDark={isDark} />
+              <AiInsightsCard
+                timeFilter={timeFilter}
+                isDark={isDark}
+                aggregations={aggregations}
+                aiSummary={aiSummary}
+                isLoading={isLoading}
+              />
             </div>
 
-            {/* ROW 2 - BOTTOM LEFT: Compliance Rate (col-span-6) */}
+            {/* ROW 2 - BOTTOM LEFT: Compliance Rate */}
             <div className="lg:col-span-6 h-full">
-              <ComplianceRateCard timeFilter={timeFilter} isDark={isDark} />
+              <ComplianceRateCard
+                timeFilter={timeFilter}
+                isDark={isDark}
+                aggregations={aggregations}
+                isLoading={isLoading}
+              />
             </div>
 
-            {/* ROW 2 - BOTTOM RIGHT: Posture Distribution (col-span-6) */}
+            {/* ROW 2 - BOTTOM RIGHT: Posture Distribution */}
             <div className="lg:col-span-6 h-full">
-              <PostureDistributionCard timeFilter={timeFilter} isDark={isDark} />
+              <PostureDistributionCard
+                timeFilter={timeFilter}
+                isDark={isDark}
+                aggregations={aggregations}
+                isLoading={isLoading}
+              />
             </div>
           </div>
         </div>

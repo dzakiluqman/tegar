@@ -1,43 +1,43 @@
 import React from 'react';
 import { ShieldCheck } from 'lucide-react';
 
-const complianceDataByFilter = {
-  today: {
-    rate: 92.4,
-    safeTime: '6h 48m',
-    safePct: 78.5,
-    warnTime: '1h 12m',
-    warnPct: 13.9,
-    dangerTime: '40m',
-    dangerPct: 7.6,
-  },
-  '7d': {
-    rate: 88.6,
-    safeTime: '41h 20m',
-    safePct: 73.8,
-    warnTime: '9h 50m',
-    warnPct: 17.5,
-    dangerTime: '4h 50m',
-    dangerPct: 8.7,
-  },
-  '30d': {
-    rate: 90.1,
-    safeTime: '172h 30m',
-    safePct: 76.2,
-    warnTime: '36h 15m',
-    warnPct: 16.0,
-    dangerTime: '17h 45m',
-    dangerPct: 7.8,
-  },
+// Format seconds into a friendly time string (e.g., '1h 12m' or '45m' or '0m')
+const formatDuration = (totalSeconds) => {
+  if (!totalSeconds || totalSeconds <= 0) return '0m';
+  const hours = Math.floor(totalSeconds / 3600);
+  const minutes = Math.floor((totalSeconds % 3600) / 60);
+  if (hours > 0) {
+    return `${hours}h ${minutes}m`;
+  }
+  return `${Math.max(1, minutes)}m`;
 };
 
-export default function ComplianceRateCard({ timeFilter = 'today', isDark = true }) {
-  const data = complianceDataByFilter[timeFilter] || complianceDataByFilter.today;
+export default function ComplianceRateCard({
+  timeFilter = 'today',
+  isDark = true,
+  aggregations = null,
+  isLoading = false,
+}) {
+  const total = aggregations?.totalCount || 0;
+  const safeCount = aggregations?.amanCount || 0;
+  const warnCount = aggregations?.waspadaCount || 0;
+  const dangerCount = aggregations?.bahayaCount || 0;
+
+  // Real calculations
+  const rate = total > 0 ? aggregations.complianceRate : 100.0;
+  const safePct = total > 0 ? Number(((safeCount / total) * 100).toFixed(1)) : 100.0;
+  const warnPct = total > 0 ? Number(((warnCount / total) * 100).toFixed(1)) : 0.0;
+  const dangerPct = total > 0 ? Number(((dangerCount / total) * 100).toFixed(1)) : 0.0;
+
+  // Estimated real duration (~1.8 seconds per batch log point)
+  const safeTime = formatDuration(safeCount * 1.8);
+  const warnTime = formatDuration(warnCount * 1.8);
+  const dangerTime = formatDuration(dangerCount * 1.8);
 
   // Arc calculation for radius 68
   const radius = 68;
   const arcLength = Math.PI * radius; // ~213.63
-  const strokeOffset = arcLength * (1 - data.rate / 100);
+  const strokeOffset = arcLength * (1 - rate / 100);
 
   return (
     <div
@@ -55,6 +55,11 @@ export default function ComplianceRateCard({ timeFilter = 'today', isDark = true
             Compliance Rate
           </h2>
         </div>
+        {total > 0 && (
+          <span className="text-xs font-mono text-purple-400 bg-purple-500/10 px-2.5 py-0.5 rounded-full border border-purple-500/20">
+            {total} samples
+          </span>
+        )}
       </div>
 
       {/* Main Grid: Left Semicircular Gauge, Right Status Breakdown */}
@@ -101,12 +106,14 @@ export default function ComplianceRateCard({ timeFilter = 'today', isDark = true
           <div className="absolute bottom-2 flex flex-col items-center">
             <div className="flex items-baseline">
               <span className="text-4xl sm:text-5xl font-bold tracking-tight text-white">
-                {data.rate}
+                {total > 0 ? rate : '--'}
               </span>
-              <span className="text-xl sm:text-2xl font-light text-purple-400 ml-0.5">%</span>
+              {total > 0 && (
+                <span className="text-xl sm:text-2xl font-light text-purple-400 ml-0.5">%</span>
+              )}
             </div>
             <span className="text-xs sm:text-sm text-slate-400 font-medium mt-0.5">
-              Optimal Posture
+              {total > 0 ? 'Optimal Posture' : 'Standby Mode'}
             </span>
           </div>
         </div>
@@ -125,10 +132,10 @@ export default function ComplianceRateCard({ timeFilter = 'today', isDark = true
               Safe
             </span>
             <span className="text-sm sm:text-base font-semibold text-white font-mono">
-              {data.safeTime}
+              {total > 0 ? safeTime : '--'}
             </span>
             <span className="text-xs sm:text-sm text-slate-400 font-mono">
-              {data.safePct}%
+              {total > 0 ? `${safePct}%` : '--%'}
             </span>
           </div>
 
@@ -144,10 +151,10 @@ export default function ComplianceRateCard({ timeFilter = 'today', isDark = true
               Warning
             </span>
             <span className="text-sm sm:text-base font-semibold text-white font-mono">
-              {data.warnTime}
+              {total > 0 ? warnTime : '--'}
             </span>
             <span className="text-xs sm:text-sm text-slate-400 font-mono">
-              {data.warnPct}%
+              {total > 0 ? `${warnPct}%` : '--%'}
             </span>
           </div>
 
@@ -163,31 +170,35 @@ export default function ComplianceRateCard({ timeFilter = 'today', isDark = true
               Danger
             </span>
             <span className="text-sm sm:text-base font-semibold text-white font-mono">
-              {data.dangerTime}
+              {total > 0 ? dangerTime : '--'}
             </span>
             <span className="text-xs sm:text-sm text-slate-400 font-mono">
-              {data.dangerPct}%
+              {total > 0 ? `${dangerPct}%` : '--%'}
             </span>
           </div>
         </div>
       </div>
 
       {/* Multi-Color Segmented Bottom Progress Bar */}
-      <div className={`w-full h-2.5 sm:h-3 rounded-full overflow-hidden flex mt-5 ${isDark ? 'bg-[#090a10] border border-[#1c1d2e]' : 'bg-slate-200'}`}>
+      <div
+        className={`w-full h-2.5 sm:h-3 rounded-full overflow-hidden flex mt-5 ${
+          isDark ? 'bg-[#090a10] border border-[#1c1d2e]' : 'bg-slate-200'
+        }`}
+      >
         <div
           className="bg-[#10b981] h-full transition-all duration-500 ease-out"
-          style={{ width: `${data.safePct}%` }}
-          title={`Safe: ${data.safePct}%`}
+          style={{ width: `${total > 0 ? safePct : 0}%` }}
+          title={`Safe: ${safePct}%`}
         />
         <div
           className="bg-[#f59e0b] h-full transition-all duration-500 ease-out"
-          style={{ width: `${data.warnPct}%` }}
-          title={`Warning: ${data.warnPct}%`}
+          style={{ width: `${total > 0 ? warnPct : 0}%` }}
+          title={`Warning: ${warnPct}%`}
         />
         <div
           className="bg-[#ef4444] h-full transition-all duration-500 ease-out"
-          style={{ width: `${data.dangerPct}%` }}
-          title={`Danger: ${data.dangerPct}%`}
+          style={{ width: `${total > 0 ? dangerPct : 0}%` }}
+          title={`Danger: ${dangerPct}%`}
         />
       </div>
     </div>

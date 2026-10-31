@@ -2,6 +2,7 @@
 """
 TEGAR IoT - Zero-Lag High-Performance Serial-to-WebSocket Bridge
 Eliminates serial backlog buffering and streams realtime posture metrics to FastAPI backend.
+MODE: Pure Real-Time Hardware Only (Zero Simulation Data)
 """
 
 import sys
@@ -10,7 +11,6 @@ import time
 import json
 import re
 import argparse
-import random
 import serial
 import serial.tools.list_ports
 import websocket
@@ -90,7 +90,6 @@ def connect_serial(port: str, baud: int):
     """Attempt opening the serial port with a tiny timeout for non-blocking operations."""
     try:
         ser = serial.Serial(port, baud, timeout=0.01)
-        # Immediately flush stale startup buffer
         ser.reset_input_buffer()
         print(f"[SERIAL] Successfully opened {port} @ {baud} baud (Buffer Cleared)")
         return ser
@@ -104,7 +103,6 @@ def connect_websocket(ws_url: str):
         clean_url = ws_url.replace("localhost", "127.0.0.1")
         ws = websocket.WebSocket()
         ws.connect(clean_url, timeout=2.0)
-        # Drain initial snapshot message sent by FastAPI broker
         ws.settimeout(0.05)
         try:
             ws.recv()
@@ -128,124 +126,17 @@ def drain_ws(ws):
     except Exception:
         pass
 
-def run_mock_stream(ws_url: str):
-    """
-    Mock generator for testing & validation when hardware COM port is not connected.
-    Simulates realistic posture movements with smooth transitions.
-    """
-    print("\n" + "=" * 60)
-    print("  TEGAR IoT - MOCK HARDWARE TELEMETRY STREAM RUNNING")
-    print(f"  Target WebSocket: {ws_url}")
-    print("  Press Ctrl+C to stop.")
-    print("=" * 60 + "\n")
-
-    ws = None
-    dist = 48.0
-    pitch = 8.0
-    phase = 0
-
-    while True:
-        try:
-            if ws is None:
-                ws = connect_websocket(ws_url)
-                if not ws:
-                    time.sleep(1.0)
-                    continue
-
-            # Process incoming control frames (e.g., PING from FastAPI/uvicorn)
-            drain_ws(ws)
-
-            # Simulate natural posture transitions:
-            # phase 0: AMAN (good posture: distance 45-55cm, pitch 4-9 deg)
-            # phase 1: WASPADA (mild slouch: distance 25-35cm, pitch 14-22 deg)
-            # phase 2: BAHAYA (severe hunch: distance 8-13cm, pitch 28-36 deg)
-            phase_step = (int(time.time() / 8)) % 3
-            if phase_step == 0:
-                target_dist = 50.0 + random.uniform(-3, 3)
-                target_pitch = 6.5 + random.uniform(-1.5, 1.5)
-            elif phase_step == 1:
-                target_dist = 30.0 + random.uniform(-4, 4)
-                target_pitch = 18.0 + random.uniform(-2, 2)
-            else:
-                target_dist = 11.5 + random.uniform(-2, 2)
-                target_pitch = 31.0 + random.uniform(-3, 3)
-
-            # Smooth exponential smoothing towards target
-            dist += (target_dist - dist) * 0.25
-            pitch += (target_pitch - pitch) * 0.25
-
-            status = compute_status(dist, pitch)
-            payload = {
-                "distance": round(dist, 1),
-                "pitch": round(pitch, 1),
-                "status": status,
-                "timestamp": round(time.time() * 1000, 2)
-            }
-
-            ws.send(json.dumps(payload))
-            print(f"[MOCK STREAM] {status:<7} | Jarak: {payload['distance']:>4.1f} cm | Pitch: {payload['pitch']:>4.1f}\u00b0 | Latency: <1ms")
-            time.sleep(0.06)  # ~16Hz stream rate (~60ms)
-
-        except (websocket.WebSocketException, OSError, ConnectionError) as e:
-            print(f"[WS-ERR] Disconnected ({e}), reconnecting in 1s...")
-            if ws:
-                try:
-                    ws.close()
-                except Exception:
-                    pass
-            ws = None
-            time.sleep(1.0)
-        except KeyboardInterrupt:
-            print("\n[STOP] Mock stream terminated by user.")
-            break
-
-def main():
-    parser = argparse.ArgumentParser(description="TEGAR IoT Zero-Lag Serial-to-WebSocket Bridge")
-    parser.add_argument("-p", "--port", default=DEFAULT_SERIAL_PORT, help="Serial port (e.g., COM3, COM4)")
-    parser.add_argument("-b", "--baud", type=int, default=DEFAULT_BAUD_RATE, help="Serial baud rate (default 115200)")
-    parser.add_argument("-w", "--ws", default=DEFAULT_WS_URL, help="FastAPI WebSocket URL")
-    parser.add_argument("--mock", action="store_true", help="Run with mock telemetry simulator")
-    args = parser.parse_args()
-
-    print("=" * 65)
-    print("  TEGAR IoT - Zero-Lag Industrial Serial-WebSocket Bridge v2.0")
-    print("  Target Port :", args.port)
-    print("  Baud Rate   :", args.baud)
-    print("  WebSocket   :", args.ws)
-    print("=" * 65)
-
-    if args.mock:
-        run_mock_stream(args.ws)
-        return
-
-    # Check available ports
-    all_ports = [p.device for p in serial.tools.list_ports.comports()]
-    usb_ports = [
-        p.device for p in serial.tools.list_ports.comports()
-        if p.vid is not None or "USB" in (p.hwid or "").upper() or "USB" in (p.description or "").upper()
-    ]
-    print(f"[*] Available system COM ports: {all_ports if all_ports else 'None found'}")
-    if usb_ports:
-        print(f"[*] Detected USB Serial devices: {usb_ports}")
-
-    target_port = args.port
-    if target_port in all_ports and (target_port in usb_ports or target_port != DEFAULT_SERIAL_PORT):
-        # Explicit user port or matching USB port
-        pass
-    elif usb_ports:
-        print(f"[!] Target {target_port} not found, auto-selecting detected USB device: {usb_ports[0]}")
-        target_port = usb_ports[0]
-    else:
-        print(f"[!] No ESP8266 / USB serial hardware detected (target {target_port} not available).")
-        print(f"[*] Switching automatically to mock stream mode for development testing.")
-        print(f"[*] Tip: Connect your ESP8266 and pass -p COM_PORT to connect real hardware.")
-        run_mock_stream(args.ws)
-        return
-
+def run_realtime_bridge(target_port: str, baud: int, ws_url: str):
+    """Zero-lag hardware loop that continuously reads physical serial packets and forwards to WebSocket."""
     ser = None
     ws = None
     line_buffer = ""
     last_reconnect_attempt = 0
+
+    print("\n" + "=" * 60)
+    print("  TEGAR IoT - ZERO-LAG HARDWARE SERIAL BRIDGE ACTIVE")
+    print(f"  Port: {target_port} @ {baud} baud | Target WS: {ws_url}")
+    print("=" * 60 + "\n")
 
     while True:
         try:
@@ -254,9 +145,8 @@ def main():
                 now = time.time()
                 if now - last_reconnect_attempt > 2.0:
                     last_reconnect_attempt = now
-                    ser = connect_serial(target_port, args.baud)
+                    ser = connect_serial(target_port, baud)
                     if ser is None:
-                        # Re-scan ports in case USB re-enumerated
                         current_ports = find_candidate_ports()
                         if current_ports and target_port not in current_ports:
                             target_port = current_ports[0]
@@ -266,46 +156,38 @@ def main():
 
             # 2. Ensure WebSocket is connected
             if ws is None:
-                ws = connect_websocket(args.ws)
+                ws = connect_websocket(ws_url)
                 if ws is None:
                     time.sleep(1.0)
                     continue
 
-            # Process incoming control frames (e.g., server PINGs)
+            # Process incoming control frames
             drain_ws(ws)
 
-            # 3. ZERO-LAG BUFFER MANAGEMENT
-            # Check how many bytes are queued in the OS/driver serial buffer
+            # 3. Read incoming hardware frames
             in_waiting = ser.in_waiting
             if in_waiting > 0:
-                # Read all pending bytes at once to prevent stale queue accumulation
                 raw_chunk = ser.read(in_waiting).decode("utf-8", errors="ignore")
                 line_buffer += raw_chunk
 
-                # If buffer size grows abnormally (> 4096 bytes), truncate to avoid memory leaks
                 if len(line_buffer) > 4096:
                     line_buffer = line_buffer[-512:]
                     ser.reset_input_buffer()
 
-                # Process newline separated frames
                 if "\n" in line_buffer:
                     lines = line_buffer.split("\n")
-                    # Preserve incomplete trailing snippet for the next read cycle
                     line_buffer = lines[-1]
                     complete_lines = lines[:-1]
 
-                    # Zero-lag technique: Iterate backwards from newest complete line
-                    # to obtain freshest valid telemetry frame, discarding historical backlog
                     for line in reversed(complete_lines):
                         payload = parse_sensor_data(line)
                         if payload:
-                            # Forward freshest telemetry frame immediately via WebSocket
                             try:
                                 ws.send(json.dumps(payload))
                                 print(
                                     f"[LIVE STREAM] {payload['status']:<7} | "
                                     f"Dist: {payload['distance']:>5.1f} cm | "
-                                    f"Pitch: {payload['pitch']:>5.1f}\u00b0"
+                                    f"Pitch: {payload['pitch']:>5.1f}°"
                                 )
                             except Exception as ws_send_err:
                                 print(f"[WS-ERR] Failed to send frame: {ws_send_err}")
@@ -315,10 +197,8 @@ def main():
                                     except Exception:
                                         pass
                                 ws = None
-                            # Break after forwarding freshest telemetry frame
                             break
 
-            # Micro-sleep to yield CPU while keeping loop frequency > 100 Hz (<10ms latency)
             time.sleep(0.005)
 
         except serial.SerialException as se:
@@ -344,6 +224,23 @@ def main():
             ws.close()
         except Exception:
             pass
+
+def main():
+    parser = argparse.ArgumentParser(description="TEGAR IoT Zero-Lag Serial-to-WebSocket Bridge (Pure Real-Time Hardware)")
+    parser.add_argument("-p", "--port", default=DEFAULT_SERIAL_PORT, help="Serial port (e.g., COM3, COM4)")
+    parser.add_argument("-b", "--baud", type=int, default=DEFAULT_BAUD_RATE, help="Serial baud rate (default 115200)")
+    parser.add_argument("-w", "--ws", default=DEFAULT_WS_URL, help="FastAPI WebSocket URL")
+    args = parser.parse_args()
+
+    print("=" * 65)
+    print("  TEGAR IoT - Zero-Lag Industrial Serial-WebSocket Bridge v2.0")
+    print("  MODE: PURE REAL HARDWARE ONLY (Zero Simulation Data)")
+    print(f"  Target Port : {args.port}")
+    print(f"  Baud Rate   : {args.baud}")
+    print(f"  WebSocket   : {args.ws}")
+    print("=" * 65)
+
+    run_realtime_bridge(args.port, args.baud, args.ws)
 
 if __name__ == "__main__":
     main()

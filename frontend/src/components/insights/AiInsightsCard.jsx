@@ -1,109 +1,14 @@
 import React, { useState } from 'react';
-import { Target, Clock, ShieldCheck, Check, Sparkles } from 'lucide-react';
+import { Target, Clock, ShieldCheck, Check, Sparkles, Cpu } from 'lucide-react';
 
-const insightsByFilter = {
-  today: [
-    {
-      id: 'tip-1',
-      category: 'Posture Coaching',
-      badgeClass: 'bg-[#9764E9]/20 text-purple-300 border-[#9764E9]/30',
-      icon: Target,
-      iconColor: 'text-purple-400',
-      title: 'Monitor Elevation Advisory',
-      description: 'Cervical tilt peaked at 23.4° around 10.00 WIB. Elevate your screen by ~3 cm to maintain horizontal line-of-sight.',
-      actionLabel: 'Calibrate',
-    },
-    {
-      id: 'tip-2',
-      category: 'Break Reminder',
-      badgeClass: 'bg-amber-500/20 text-amber-300 border-amber-500/30',
-      icon: Clock,
-      iconColor: 'text-amber-400',
-      title: 'Preemptive Micro-Break',
-      description: 'Fatigue surges between 10.00 – 12.00 WIB. A 3-minute scapular retraction at 09.55 reduces spinal compressive stress by ~35%.',
-      actionLabel: 'Set Break',
-    },
-    {
-      id: 'tip-3',
-      category: 'Telemetry Summary',
-      badgeClass: 'bg-emerald-500/20 text-emerald-300 border-emerald-500/30',
-      icon: ShieldCheck,
-      iconColor: 'text-emerald-400',
-      title: 'Optimal Ergonomic Stride',
-      description: 'Maintained 6h 48m (78.5%) of optimal posture today. Distance sensor confirmed stable 49.5 cm eye-to-screen distance.',
-      actionLabel: 'Noted',
-    },
-  ],
-  '7d': [
-    {
-      id: 'tip-4',
-      category: 'Pattern Coaching',
-      badgeClass: 'bg-[#9764E9]/20 text-purple-300 border-[#9764E9]/30',
-      icon: Target,
-      iconColor: 'text-purple-400',
-      title: 'Mid-Morning Slump Pattern',
-      description: 'Telemetry logs show recurring posture slumps around 10.00 on weekdays. Introduce hourly torso resets to break the cycle.',
-      actionLabel: 'View Pattern',
-    },
-    {
-      id: 'tip-5',
-      category: 'Habit Milestone',
-      badgeClass: 'bg-emerald-500/20 text-emerald-300 border-emerald-500/30',
-      icon: ShieldCheck,
-      iconColor: 'text-emerald-400',
-      title: 'Endurance Score +4.2%',
-      description: 'Weekly upright compliance achieved 88.6%. Friday logged the highest sustained posture stability this week.',
-      actionLabel: 'Details',
-    },
-    {
-      id: 'tip-6',
-      category: 'Ergonomic Tip',
-      badgeClass: 'bg-amber-500/20 text-amber-300 border-amber-500/30',
-      icon: Clock,
-      iconColor: 'text-amber-400',
-      title: 'Lumbar Cushion Calibration',
-      description: 'Thursday showed higher torso deviations (19% slouch). Verify chair lumbar support height to maintain natural spine curve.',
-      actionLabel: 'Check Chair',
-    },
-  ],
-  '30d': [
-    {
-      id: 'tip-7',
-      category: 'Monthly Growth',
-      badgeClass: 'bg-emerald-500/20 text-emerald-300 border-emerald-500/30',
-      icon: ShieldCheck,
-      iconColor: 'text-emerald-400',
-      title: '30-Day Stability: 90.1%',
-      description: 'Overall monthly compliance held steady at 90.1%. Average pitch deviation lowered from 14.2° to 9.5° over the last 4 weeks.',
-      actionLabel: 'Summary',
-    },
-    {
-      id: 'tip-8',
-      category: 'Posture Coaching',
-      badgeClass: 'bg-[#9764E9]/20 text-purple-300 border-[#9764E9]/30',
-      icon: Target,
-      iconColor: 'text-purple-400',
-      title: 'Display Distance Discipline',
-      description: 'Ultrasonic sensor average stabilized at 49.8 cm across 22 working days, remaining comfortably within the 45-60 cm safe band.',
-      actionLabel: 'Calibrate',
-    },
-    {
-      id: 'tip-9',
-      category: 'Exercise Coach',
-      badgeClass: 'bg-amber-500/20 text-amber-300 border-amber-500/30',
-      icon: Clock,
-      iconColor: 'text-amber-400',
-      title: 'Thoracic Extension Routine',
-      description: 'Consistent 10-rep daily thoracic extensions have measurably reduced cervical fatigue episodes by 28%.',
-      actionLabel: 'Routine',
-    },
-  ],
-};
-
-export default function AiInsightsCard({ timeFilter = 'today', isDark = true }) {
+export default function AiInsightsCard({
+  timeFilter = 'today',
+  isDark = true,
+  aggregations = null,
+  aiSummary = null,
+  isLoading = false,
+}) {
   const [acknowledged, setAcknowledged] = useState({});
-
-  const list = insightsByFilter[timeFilter] || insightsByFilter.today;
 
   const toggleAcknowledge = (id) => {
     setAcknowledged((prev) => ({
@@ -111,6 +16,111 @@ export default function AiInsightsCard({ timeFilter = 'today', isDark = true }) 
       [id]: !prev[id],
     }));
   };
+
+  const hasLogs = aggregations && aggregations.totalCount > 0;
+
+  // Generate dynamic, real-data AI insights
+  const items = [];
+
+  if (hasLogs) {
+    // 1. Posture Coaching Insight based on real Pitch
+    const pitchVal = aggregations.avgPitch;
+    if (pitchVal > 15) {
+      items.push({
+        id: 'real-tip-pitch',
+        category: 'Posture Coaching',
+        badgeClass: 'bg-rose-500/20 text-rose-300 border-rose-500/30',
+        icon: Target,
+        iconColor: 'text-rose-400',
+        title: 'Elevate Screen Advisory',
+        description: `Cervical tilt averaged ${pitchVal}° during this period. Elevate your display monitor by ~3 cm to bring line-of-sight back to neutral.`,
+        actionLabel: 'Calibrate',
+      });
+    } else {
+      items.push({
+        id: 'real-tip-pitch-good',
+        category: 'Posture Coaching',
+        badgeClass: 'bg-[#9764E9]/20 text-purple-300 border-[#9764E9]/30',
+        icon: Target,
+        iconColor: 'text-purple-400',
+        title: 'Neutral Spine Alignment',
+        description: `Average pitch held steady at ${pitchVal}°, within the ideal 0°–12° neutral ergonomic range. Keep your shoulders relaxed.`,
+        actionLabel: 'Noted',
+      });
+    }
+
+    // 2. Preemptive Micro-Break based on Peak Fatigue Hour
+    const peakHour = aggregations.peakHour || '10.00';
+    const bahayaCount = aggregations.bahayaCount || 0;
+    items.push({
+      id: 'real-tip-fatigue',
+      category: 'Break Reminder',
+      badgeClass: 'bg-amber-500/20 text-amber-300 border-amber-500/30',
+      icon: Clock,
+      iconColor: 'text-amber-400',
+      title: 'Preemptive Micro-Break',
+      description: `Telemetry shows slouch events concentrate around ${peakHour} WIB (${bahayaCount} critical alerts). A 3-minute stretch beforehand prevents postural drift.`,
+      actionLabel: 'Set Break',
+    });
+
+    // 3. Telemetry & Hardware Summary
+    items.push({
+      id: 'real-tip-compliance',
+      category: 'Telemetry Summary',
+      badgeClass: 'bg-emerald-500/20 text-emerald-300 border-emerald-500/30',
+      icon: ShieldCheck,
+      iconColor: 'text-emerald-400',
+      title: 'Optimal Ergonomic Compliance',
+      description: `Achieved ${aggregations.complianceRate}% compliance across ${aggregations.totalCount} telemetry records. Distance sensor average: ${aggregations.avgDistance} cm.`,
+      actionLabel: 'Details',
+    });
+  } else {
+    // Standby guidance when database is empty (no fake data)
+    items.push({
+      id: 'setup-tip-1',
+      category: 'Hardware Setup',
+      badgeClass: 'bg-[#9764E9]/20 text-purple-300 border-[#9764E9]/30',
+      icon: Cpu,
+      iconColor: 'text-purple-400',
+      title: 'Connect IoT Hardware',
+      description: 'Plug your ESP8266 or ESP32-S3 via Micro USB. The system will detect your sensors and record real posture telemetry.',
+      actionLabel: 'Connect',
+    });
+    items.push({
+      id: 'setup-tip-2',
+      category: 'Distance Sensor',
+      badgeClass: 'bg-emerald-500/20 text-emerald-300 border-emerald-500/30',
+      icon: Target,
+      iconColor: 'text-emerald-400',
+      title: 'HC-SR04 Positioning',
+      description: 'Mount the ultrasonic sensor flush below your screen. Optimal distance is 45–60 cm from your chest/eyes.',
+      actionLabel: 'Guide',
+    });
+    items.push({
+      id: 'setup-tip-3',
+      category: 'AI Engine',
+      badgeClass: 'bg-amber-500/20 text-amber-300 border-amber-500/30',
+      icon: ShieldCheck,
+      iconColor: 'text-amber-400',
+      title: 'Zero Simulation Data Active',
+      description: 'All mock and simulated streams have been removed. AI insights will generate dynamically once monitoring begins.',
+      actionLabel: 'Ready',
+    });
+  }
+
+  // If Supabase has an existing AI summary recommendation, display it at the top
+  if (aiSummary?.recommendation_text) {
+    items.unshift({
+      id: 'ai-summary-rec',
+      category: 'Daily AI Advice',
+      badgeClass: 'bg-purple-500/20 text-purple-300 border-purple-500/30',
+      icon: Sparkles,
+      iconColor: 'text-purple-400',
+      title: 'Supabase AI Recommendation',
+      description: aiSummary.recommendation_text,
+      actionLabel: 'Apply',
+    });
+  }
 
   return (
     <div
@@ -120,7 +130,7 @@ export default function AiInsightsCard({ timeFilter = 'today', isDark = true }) 
           : 'bg-white/95 border-slate-200/90 text-slate-800 shadow-xl shadow-slate-200/50'
       }`}
     >
-      {/* Header Area - Clean, focused without badges */}
+      {/* Header Area */}
       <div className="flex items-center justify-between mb-4">
         <div className="flex items-center gap-2.5">
           <Sparkles className="w-4 h-4 text-[#9764E9]" />
@@ -132,7 +142,7 @@ export default function AiInsightsCard({ timeFilter = 'today', isDark = true }) 
 
       {/* List-Structured AI Coach Recommendations */}
       <div className="flex flex-col gap-3 my-auto">
-        {list.map((item) => {
+        {items.map((item) => {
           const isDone = acknowledged[item.id];
           const IconComponent = item.icon;
 

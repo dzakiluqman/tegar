@@ -1,58 +1,82 @@
 import React, { useState, useEffect } from 'react';
 import { Clock } from 'lucide-react';
 
-const fatigueTelemetryData = {
-  today: [
-    { hour: '08.00', height: 18, status: 'safe', statusLabel: 'Safe', distance: 51.2, pitch: 6.8, risk: 14 },
-    { hour: '09.00', height: 25, status: 'safe', statusLabel: 'Safe', distance: 50.4, pitch: 7.9, risk: 22 },
-    { hour: '10.00', height: 82, status: 'danger', statusLabel: 'Danger', distance: 36.8, pitch: 23.4, risk: 86 },
-    { hour: '11.00', height: 55, status: 'warning', statusLabel: 'Warning', distance: 42.1, pitch: 17.2, risk: 58 },
-    { hour: '12.00', height: 60, status: 'warning', statusLabel: 'Warning', distance: 41.5, pitch: 18.5, risk: 62 },
-    { hour: '13.00', height: 40, status: 'safe', statusLabel: 'Safe', distance: 49.5, pitch: 6.3, risk: 42 },
-    { hour: '14.00', height: 34, status: 'safe', statusLabel: 'Safe', distance: 48.9, pitch: 8.1, risk: 36 },
-    { hour: '15.00', height: 25, status: 'safe', statusLabel: 'Safe', distance: 50.6, pitch: 7.2, risk: 28 },
-    { hour: '16.00', height: 18, status: 'safe', statusLabel: 'Safe', distance: 51.8, pitch: 6.5, risk: 19 },
-    { hour: '17.00', height: 22, status: 'safe', statusLabel: 'Safe', distance: 51.0, pitch: 7.0, risk: 24 },
-  ],
-  '7d': [
-    { hour: '08.00', height: 20, status: 'safe', statusLabel: 'Safe', distance: 51.0, pitch: 6.9, risk: 16 },
-    { hour: '09.00', height: 28, status: 'safe', statusLabel: 'Safe', distance: 50.1, pitch: 7.8, risk: 24 },
-    { hour: '10.00', height: 74, status: 'danger', statusLabel: 'Danger', distance: 38.2, pitch: 21.6, risk: 78 },
-    { hour: '11.00', height: 64, status: 'warning', statusLabel: 'Warning', distance: 41.0, pitch: 18.8, risk: 66 },
-    { hour: '12.00', height: 48, status: 'warning', statusLabel: 'Warning', distance: 44.5, pitch: 15.1, risk: 50 },
-    { hour: '13.00', height: 36, status: 'safe', statusLabel: 'Safe', distance: 49.0, pitch: 7.1, risk: 38 },
-    { hour: '14.00', height: 70, status: 'danger', statusLabel: 'Danger', distance: 37.5, pitch: 22.0, risk: 75 },
-    { hour: '15.00', height: 52, status: 'warning', statusLabel: 'Warning', distance: 43.2, pitch: 16.5, risk: 55 },
-    { hour: '16.00', height: 28, status: 'safe', statusLabel: 'Safe', distance: 50.2, pitch: 7.6, risk: 29 },
-    { hour: '17.00', height: 24, status: 'safe', statusLabel: 'Safe', distance: 50.8, pitch: 7.2, risk: 25 },
-  ],
-  '30d': [
-    { hour: '08.00', height: 22, status: 'safe', statusLabel: 'Safe', distance: 50.8, pitch: 7.1, risk: 18 },
-    { hour: '09.00', height: 30, status: 'safe', statusLabel: 'Safe', distance: 49.8, pitch: 8.0, risk: 26 },
-    { hour: '10.00', height: 79, status: 'danger', statusLabel: 'Danger', distance: 37.2, pitch: 22.8, risk: 81 },
-    { hour: '11.00', height: 60, status: 'warning', statusLabel: 'Warning', distance: 41.8, pitch: 17.9, risk: 62 },
-    { hour: '12.00', height: 42, status: 'safe', statusLabel: 'Safe', distance: 46.0, pitch: 12.3, risk: 44 },
-    { hour: '13.00', height: 38, status: 'safe', statusLabel: 'Safe', distance: 49.2, pitch: 7.0, risk: 39 },
-    { hour: '14.00', height: 66, status: 'warning', statusLabel: 'Warning', distance: 39.5, pitch: 19.5, risk: 68 },
-    { hour: '15.00', height: 45, status: 'warning', statusLabel: 'Warning', distance: 44.1, pitch: 14.8, risk: 48 },
-    { hour: '16.00', height: 24, status: 'safe', statusLabel: 'Safe', distance: 50.9, pitch: 7.1, risk: 25 },
-    { hour: '17.00', height: 20, status: 'safe', statusLabel: 'Safe', distance: 51.4, pitch: 6.8, risk: 21 },
-  ],
-};
+const STANDARD_HOURS = [
+  '08.00', '09.00', '10.00', '11.00', '12.00',
+  '13.00', '14.00', '15.00', '16.00', '17.00'
+];
 
-export default function PeakFatigueCard({ timeFilter = 'today', isDark = true }) {
-  // Default to 13.00 WIB (index 5) matching the reference design
+export default function PeakFatigueCard({
+  timeFilter = 'today',
+  isDark = true,
+  aggregations = null,
+  aiSummary = null,
+  isLoading = false,
+}) {
   const [selectedIndex, setSelectedIndex] = useState(5);
 
-  const dataset = fatigueTelemetryData[timeFilter] || fatigueTelemetryData.today;
-  const activeSlot = dataset[selectedIndex] || dataset[5];
+  // Construct dynamic dataset purely from real database aggregations
+  const dataset = STANDARD_HOURS.map((h) => {
+    const bucket = aggregations?.hourlyBuckets?.[h];
+    if (bucket && bucket.count > 0) {
+      const avgDist =
+        bucket.distances.length > 0
+          ? Number((bucket.distances.reduce((a, b) => a + b, 0) / bucket.distances.length).toFixed(1))
+          : 50.0;
+      const avgPitch =
+        bucket.pitches.length > 0
+          ? Number((bucket.pitches.reduce((a, b) => a + b, 0) / bucket.pitches.length).toFixed(1))
+          : 0.0;
+      const dangerPct = (bucket.danger / bucket.count) * 100;
+      const warnPct = (bucket.warning / bucket.count) * 100;
 
-  // Reset or adjust index when dataset changes if out of bounds
+      let status = 'safe';
+      let statusLabel = 'Safe';
+      if (bucket.danger > 0) {
+        status = 'danger';
+        statusLabel = 'Danger';
+      } else if (bucket.warning > 0) {
+        status = 'warning';
+        statusLabel = 'Warning';
+      }
+
+      const risk = Math.min(100, Math.round(dangerPct + warnPct * 0.5));
+      const height = Math.min(95, Math.max(18, Math.round(dangerPct * 0.8 + (avgPitch / 30) * 35)));
+
+      return {
+        hour: h,
+        height,
+        status,
+        statusLabel,
+        distance: avgDist,
+        pitch: avgPitch,
+        risk,
+        hasData: true,
+      };
+    }
+
+    // Default standby for hours without real logged data
+    return {
+      hour: h,
+      height: 14,
+      status: 'standby',
+      statusLabel: 'Standby',
+      distance: '--',
+      pitch: '--',
+      risk: 0,
+      hasData: false,
+    };
+  });
+
+  const activeSlot = dataset[selectedIndex] || dataset[0];
+
   useEffect(() => {
     if (selectedIndex >= dataset.length) {
       setSelectedIndex(0);
     }
-  }, [timeFilter, dataset.length, selectedIndex]);
+  }, [dataset.length, selectedIndex]);
+
+  const hasAnyLogs = aggregations && aggregations.totalCount > 0;
 
   return (
     <div
@@ -73,7 +97,9 @@ export default function PeakFatigueCard({ timeFilter = 'today', isDark = true })
               Peak Fatigue Hours Prediction
             </h2>
             <p className="text-xs text-slate-400 font-normal mt-0.5">
-              Machine learning forecasting based on your usage time.
+              {hasAnyLogs
+                ? `Real Machine Learning analysis based on ${aggregations.totalCount} telemetry records.`
+                : 'Standby mode: Live IoT hardware telemetry will populate fatigue forecasting.'}
             </p>
           </div>
         </div>
@@ -97,7 +123,7 @@ export default function PeakFatigueCard({ timeFilter = 'today', isDark = true })
 
       {/* Recessed Visualization Chamber */}
       <div
-        className={`rounded-2xl p-4 sm:p-5 border transition-colors ${
+        className={`rounded-2xl p-4 sm:p-5 border transition-colors relative ${
           isDark
             ? 'bg-[#090a10] border-[#1c1d2e] shadow-inner'
             : 'bg-slate-50 border-slate-200'
@@ -107,7 +133,7 @@ export default function PeakFatigueCard({ timeFilter = 'today', isDark = true })
           {dataset.map((slot, index) => {
             const isSelected = selectedIndex === index;
 
-            // Deep vertical gradient styling: darker shade at bottom transitioning to rich status color at top
+            // Deep vertical gradient styling based on real status
             let fillGradientClass =
               'bg-gradient-to-t from-[#02241b] via-[#059669] to-[#10b981] shadow-[0_0_12px_rgba(16,185,129,0.3)]';
             if (slot.status === 'warning') {
@@ -116,6 +142,8 @@ export default function PeakFatigueCard({ timeFilter = 'today', isDark = true })
             } else if (slot.status === 'danger') {
               fillGradientClass =
                 'bg-gradient-to-t from-[#3b070c] via-[#dc2626] to-[#ef4444] shadow-[0_0_16px_rgba(239,68,68,0.4)]';
+            } else if (slot.status === 'standby') {
+              fillGradientClass = 'bg-gradient-to-t from-slate-900 to-slate-800 opacity-40';
             }
 
             return (
@@ -133,7 +161,7 @@ export default function PeakFatigueCard({ timeFilter = 'today', isDark = true })
                   )}
                 </div>
 
-                {/* Vertical Bar Meter Track Slot (Fully-filled Presentation with Rounded Capsule Track) */}
+                {/* Vertical Bar Meter Track Slot */}
                 <div
                   className={`w-full max-w-[44px] h-36 sm:h-44 rounded-2xl overflow-hidden flex flex-col justify-end transition-all duration-200 ${
                     isDark
@@ -145,7 +173,6 @@ export default function PeakFatigueCard({ timeFilter = 'today', isDark = true })
                       : 'bg-slate-200/80 group-hover:bg-slate-200'
                   }`}
                 >
-                  {/* Vertical Progress Bar Fill with Deep Vertical Gradient & Rounded Top */}
                   <div
                     className={`w-full rounded-2xl transition-all duration-500 ease-out ${fillGradientClass} ${
                       isSelected ? 'brightness-110' : 'opacity-95 group-hover:opacity-100'
@@ -180,7 +207,9 @@ export default function PeakFatigueCard({ timeFilter = 'today', isDark = true })
                 ? 'text-rose-400'
                 : activeSlot.status === 'warning'
                 ? 'text-amber-400'
-                : 'text-emerald-400'
+                : activeSlot.status === 'safe'
+                ? 'text-emerald-400'
+                : 'text-slate-500'
             }`}
           >
             ({activeSlot.statusLabel})
@@ -189,10 +218,10 @@ export default function PeakFatigueCard({ timeFilter = 'today', isDark = true })
 
         <div className="flex items-center gap-3 sm:gap-4 font-mono text-[11px] sm:text-xs text-slate-400">
           <span>
-            Avg Distance: <span className="text-slate-200 font-medium">{activeSlot.distance} cm</span>
+            Avg Distance: <span className="text-slate-200 font-medium">{activeSlot.distance} {activeSlot.distance !== '--' ? 'cm' : ''}</span>
           </span>
           <span>
-            Avg Pitch: <span className="text-slate-200 font-medium">{activeSlot.pitch}°</span>
+            Avg Pitch: <span className="text-slate-200 font-medium">{activeSlot.pitch}{activeSlot.pitch !== '--' ? '°' : ''}</span>
           </span>
           <span>
             Fatigue Index: <span className="text-slate-200 font-medium">{activeSlot.risk}%</span>
