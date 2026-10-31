@@ -242,7 +242,7 @@ export function AuthProvider({ children }) {
     } catch (err) {
       return {
         data: null,
-        error: { message: err?.message || 'Gagal membuat akun baru.' },
+        error: { message: err?.message || 'Failed to create new account.' },
       };
     }
   };

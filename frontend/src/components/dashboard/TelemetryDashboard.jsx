@@ -178,8 +178,8 @@ function DualSensorGraph({ isDark = true, historyPoints = [], hoveredPoint, setH
         yPitch,
         dist: p.distance,
         pitch: p.pitch,
-        time: p.time || 'Sekarang',
-        status: p.status || 'AMAN',
+        time: p.time || 'Now',
+        status: p.status || 'SAFE',
       };
     });
   }, [points, availableWidth, paddingX]);
@@ -207,8 +207,8 @@ function DualSensorGraph({ isDark = true, historyPoints = [], hoveredPoint, setH
       {coords.length === 0 && (
         <div className="w-full h-[180px] flex flex-col items-center justify-center text-center p-4 border border-dashed border-slate-800 rounded-2xl bg-slate-900/20">
           <Cpu className="w-6 h-6 text-purple-400 mb-2 opacity-60" />
-          <p className="text-xs text-slate-400 font-medium">Menunggu data telemetri riil dari perangkat keras IoT...</p>
-          <p className="text-[11px] text-slate-500 mt-0.5">Colokkan kabel USB ESP8266 untuk memulai streaming.</p>
+          <p className="text-xs text-slate-400 font-medium">Waiting for real telemetry data from IoT hardware...</p>
+          <p className="text-[11px] text-slate-500 mt-0.5">Connect ESP8266 / ESP32 USB cable to start live streaming.</p>
         </div>
       )}
 
@@ -395,9 +395,9 @@ export default function TelemetryDashboard({ onNavigateTab }) {
   const [logs, setLogs] = useState([
     {
       id: 1,
-      time: new Date().toLocaleTimeString('id-ID', { hour12: false }),
+      time: 'Now',
       badge: 'SYSTEM',
-      desc: 'TEGAR IoT Gateway siap. Mode Real-Time Hardware aktif (Tanpa Simulasi).',
+      desc: 'TEGAR IoT Gateway ready. Real-Time Hardware Mode active (Zero Simulation).',
     },
   ]);
 
@@ -545,18 +545,18 @@ export default function TelemetryDashboard({ onNavigateTab }) {
 
                 // Update session stats
                 telemetryStatsRef.current.total += 1;
-                if (currentStatus === 'AMAN') telemetryStatsRef.current.aman += 1;
+                if (currentStatus === 'AMAN' || currentStatus === 'SAFE') telemetryStatsRef.current.aman += 1;
 
                 // Ensure active session exists in DB
                 ensureSessionActive();
 
-                // 1. Instant Real-Time Alert (<16ms) on BAHAYA Transition
-                if (currentStatus === 'BAHAYA' && prevStatusRef.current !== 'BAHAYA') {
+                // 1. Instant Real-Time Alert (<16ms) on DANGER Transition
+                if ((currentStatus === 'BAHAYA' || currentStatus === 'DANGER') && prevStatusRef.current !== 'BAHAYA' && prevStatusRef.current !== 'DANGER') {
                   if (activeSessionIdRef.current) {
                     insertPostureAuditLog(
                       activeSessionIdRef.current,
-                      'TRANSITION_TO_BAHAYA',
-                      `Postur BAHAYA terdeteksi: Jarak ${distVal.toFixed(1)} cm, Sudut ${pitchVal.toFixed(1)}°`,
+                      'TRANSITION_TO_DANGER',
+                      `DANGER posture detected: Distance ${distVal.toFixed(1)} cm, Pitch ${pitchVal.toFixed(1)}°`,
                       'CRITICAL'
                     );
                   }
@@ -574,7 +574,7 @@ export default function TelemetryDashboard({ onNavigateTab }) {
                 batchBufferRef.current.push(point);
 
                 // Append to local rolling graph buffer
-                const timeStr = new Date().toLocaleTimeString('id-ID', { hour12: false });
+                const timeStr = new Date().toLocaleTimeString('en-US', { hour12: false });
                 setHistoryPoints((prev) => {
                   const next = [
                     ...prev,
@@ -602,9 +602,9 @@ export default function TelemetryDashboard({ onNavigateTab }) {
                 setLogs((prev) => [
                   {
                     id: Date.now(),
-                    time: new Date().toLocaleTimeString('id-ID', { hour12: false }),
+                    time: new Date().toLocaleTimeString('en-US', { hour12: false }),
                     badge: 'SYSTEM',
-                    desc: `Hardware ESP8266 terhubung di ${data.port || 'COM3'} (Real-time Active)`,
+                    desc: `ESP8266 hardware connected on ${data.port || 'COM3'} (Real-time Active)`,
                   },
                   ...prev.slice(0, 40),
                 ]);
@@ -618,9 +618,9 @@ export default function TelemetryDashboard({ onNavigateTab }) {
                 setLogs((prev) => [
                   {
                     id: Date.now(),
-                    time: new Date().toLocaleTimeString('id-ID', { hour12: false }),
+                    time: new Date().toLocaleTimeString('en-US', { hour12: false }),
                     badge: 'SYSTEM',
-                    desc: 'Kabel USB dicabut. Menunggu koneksi perangkat keras fisik.',
+                    desc: 'USB cable disconnected. Waiting for physical hardware connection.',
                   },
                   ...prev.slice(0, 40),
                 ]);
@@ -748,9 +748,9 @@ export default function TelemetryDashboard({ onNavigateTab }) {
     } catch {
       const newLog = {
         id: Date.now(),
-        time: new Date().toLocaleTimeString('id-ID', { hour12: false }),
+        time: new Date().toLocaleTimeString('en-US', { hour12: false }),
         badge: 'CALIBRATE',
-        desc: `Sensor dikalibrasi ke posisi ideal (Offset baseline jarak: ${distance !== null ? distance.toFixed(1) : 50.0} cm, pitch: 0.0°)`,
+        desc: `Sensors calibrated to ideal baseline (Distance baseline: ${distance !== null ? distance.toFixed(1) : 50.0} cm, pitch: 0.0°)`,
       };
       setLogs((prev) => [newLog, ...prev.slice(0, 40)]);
     } finally {
@@ -851,11 +851,11 @@ export default function TelemetryDashboard({ onNavigateTab }) {
                 </div>
                 <div className="space-y-2 text-xs">
                   <div className="p-2 rounded-xl bg-[#9764E9]/10 border border-[#9764E9]/30 text-purple-300">
-                    <p className="font-medium text-[11px]">Mode Real-Time Aktif</p>
+                    <p className="font-medium text-[11px]">Real-Time Mode Active</p>
                     <p className="text-[10px] text-slate-400 mt-0.5">
                       {hardwareMode === 'HARDWARE'
-                        ? 'Hardware ESP8266 terhubung. Data streaming live ke Supabase.'
-                        : 'Standby. Menunggu hardware IoT terhubung.'}
+                        ? 'ESP8266 hardware connected. Live data streaming to Supabase.'
+                        : 'Standby. Waiting for IoT hardware to connect.'}
                     </p>
                   </div>
                 </div>
@@ -962,7 +962,7 @@ export default function TelemetryDashboard({ onNavigateTab }) {
 
           <button
             onClick={signOut}
-            title="Logout dari Akun"
+            title="Sign out of Account"
             className="p-2.5 rounded-full text-slate-400 hover:text-rose-400 hover:bg-rose-500/10 transition-colors cursor-pointer"
           >
             <LogOut className="w-5 h-5" />
@@ -977,14 +977,14 @@ export default function TelemetryDashboard({ onNavigateTab }) {
               <div className="flex items-center gap-2.5">
                 <AlertTriangle className="w-4 h-4 text-purple-400 shrink-0" />
                 <span>
-                  <strong>Mode Standby:</strong> Perangkat keras belum terhubung. Sambungkan mikrokontroler NodeMCU ESP8266 melalui kabel USB untuk memulai streaming telemetri riil.
+                  <strong>Standby Mode:</strong> Hardware not connected. Plug in your NodeMCU ESP8266 / ESP32 microcontroller via USB cable to start streaming real telemetry.
                 </span>
               </div>
               <button
                 onClick={() => handleTabClick('Devices')}
                 className="px-3 py-1 rounded-full bg-purple-600/30 border border-purple-400/40 text-purple-200 hover:bg-purple-600/50 transition-colors whitespace-nowrap cursor-pointer"
               >
-                Buka Devices
+                Open Devices
               </button>
             </div>
           )}
@@ -1004,7 +1004,7 @@ export default function TelemetryDashboard({ onNavigateTab }) {
                 onClick={handleRecalibrate}
                 disabled={isRecalibrating || hardwareMode !== 'HARDWARE'}
                 className="rounded-full px-7 py-2.5 bg-gradient-to-r from-[#28293F] to-[#9764E9] text-white text-sm font-medium hover:brightness-110 active:scale-95 transition-all duration-200 shadow-lg shadow-[#9764E9]/30 border border-purple-400/25 flex items-center justify-center gap-2 cursor-pointer shrink-0 disabled:opacity-50 disabled:cursor-not-allowed"
-                title="Duduk tegak dan klik untuk menetapkan titik nol postur ideal"
+                title="Sit upright and click to set ideal posture zero-point baseline"
               >
                 <RefreshCw className={`w-4 h-4 ${isRecalibrating ? 'animate-spin' : ''}`} />
                 <span>{isRecalibrating ? 'Recalibrating...' : 'Recalibration'}</span>
@@ -1138,7 +1138,7 @@ export default function TelemetryDashboard({ onNavigateTab }) {
                       onClick={toggleCamera}
                       className="mt-3 px-3.5 py-1.5 rounded-full text-[11px] font-mono bg-purple-950/40 border border-purple-500/40 text-purple-300 hover:bg-purple-900/60 transition-colors cursor-pointer"
                     >
-                      Buka Kamera Pose
+                      Start AI Pose Camera
                     </button>
                   </div>
                 )}
@@ -1147,7 +1147,7 @@ export default function TelemetryDashboard({ onNavigateTab }) {
                   <button
                     onClick={toggleCamera}
                     className="absolute top-2 right-2 p-1.5 rounded-lg bg-black/60 text-white hover:bg-black/90 transition-colors cursor-pointer"
-                    title="Matikan Kamera"
+                    title="Stop Camera"
                   >
                     <CameraOff className="w-4 h-4 text-rose-400" />
                   </button>
@@ -1197,11 +1197,11 @@ export default function TelemetryDashboard({ onNavigateTab }) {
               </div>
 
               <div className="flex justify-between items-center text-[11px] font-mono mt-3 pt-2.5 border-t border-slate-800/40 px-1">
-                <span className="text-slate-500">-60 detik</span>
-                <span className="text-slate-500">-45 detik</span>
-                <span className="text-slate-500">-30 detik</span>
-                <span className="text-slate-500">-15 detik</span>
-                <span className="text-emerald-400 font-semibold">Sekarang (0s)</span>
+                <span className="text-slate-500">-60s</span>
+                <span className="text-slate-500">-45s</span>
+                <span className="text-slate-500">-30s</span>
+                <span className="text-slate-500">-15s</span>
+                <span className="text-emerald-400 font-semibold">Now (0s)</span>
               </div>
             </div>
           </div>
@@ -1222,17 +1222,26 @@ export default function TelemetryDashboard({ onNavigateTab }) {
               <div className={`w-full rounded-2xl border ${theme.innerFeed} p-3.5 max-h-[220px] overflow-y-auto space-y-2 font-mono text-xs flex-1 my-2`}>
                 {logs.map((log) => {
                   let badgeColor = 'bg-slate-800 text-slate-300';
-                  if (log.badge === 'BAHAYA' || log.badge === 'ALERT') {
+                  if (log.badge === 'BAHAYA' || log.badge === 'DANGER' || log.badge === 'ALERT') {
                     badgeColor = 'bg-rose-950/80 text-rose-400 border border-rose-800/40';
-                  } else if (log.badge === 'WASPADA') {
+                  } else if (log.badge === 'WASPADA' || log.badge === 'WARNING') {
                     badgeColor = 'bg-amber-950/80 text-amber-400 border border-amber-800/40';
-                  } else if (log.badge === 'AMAN') {
+                  } else if (log.badge === 'AMAN' || log.badge === 'SAFE') {
                     badgeColor = 'bg-emerald-950/80 text-emerald-400 border border-emerald-800/40';
-                  } else if (log.badge === 'CALIBRATE') {
+                  } else if (log.badge === 'CALIBRATE' || log.badge === 'CALIBRATION') {
                     badgeColor = 'bg-purple-950/80 text-purple-300 border border-purple-800/40';
                   } else if (log.badge === 'SYSTEM') {
                     badgeColor = 'bg-cyan-950/80 text-cyan-400 border border-cyan-800/40';
                   }
+
+                  const displayBadge =
+                    log.badge === 'BAHAYA'
+                      ? 'DANGER'
+                      : log.badge === 'WASPADA'
+                      ? 'WARNING'
+                      : log.badge === 'AMAN'
+                      ? 'SAFE'
+                      : log.badge;
 
                   return (
                     <div
@@ -1241,7 +1250,7 @@ export default function TelemetryDashboard({ onNavigateTab }) {
                     >
                       <span className="text-slate-500 shrink-0 text-[11px]">{log.time}</span>
                       <span className={`text-[9px] font-bold px-1.5 py-0.5 rounded shrink-0 ${badgeColor}`}>
-                        {log.badge}
+                        {displayBadge}
                       </span>
                       <span className={`text-[11px] leading-tight ${theme.muted}`}>
                         {log.desc}

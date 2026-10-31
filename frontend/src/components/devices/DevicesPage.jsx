@@ -300,7 +300,7 @@ export default function DevicesPage({ onNavigateTab }) {
   const handleScanDevices = async () => {
     if (isScanning) return;
     setIsScanning(true);
-    showToast('Memindai bus serial USB untuk hardware ESP...', 'info');
+    showToast('Scanning USB serial bus for ESP hardware...', 'info');
 
     try {
       const res = await fetch('http://127.0.0.1:8000/api/devices/scan', { method: 'POST' });
@@ -314,7 +314,7 @@ export default function DevicesPage({ onNavigateTab }) {
         if (data.detected && data.port) {
           const devName = data.device?.name || 'ESP';
           setHardwareConnected(true);
-          showToast(`Hardware terdeteksi: ${devName} aktif di ${data.port}!`);
+          showToast(`Hardware detected: ${devName} active on ${data.port}!`);
           if (user?.id && data.device) {
             syncDeviceToSupabase(user.id, {
               id: data.device.hardware?.toLowerCase() || 'esp-main',
@@ -328,15 +328,15 @@ export default function DevicesPage({ onNavigateTab }) {
         } else {
           setHardwareConnected(false);
           showToast(
-            `Pemindaian selesai: Ditemukan ${data.ports_found || 0} port. Sambungkan kabel Micro USB untuk hardware live.`,
+            `Scan completed: Found ${data.ports_found || 0} port(s). Connect Micro USB cable for live hardware.`,
             'info'
           );
         }
       } else {
-        showToast('Gateway backend offline. Menampilkan status modul tersimpan.', 'info');
+        showToast('Backend gateway offline. Showing saved module status.', 'info');
       }
     } catch {
-      showToast('Gateway backend belum aktif di port 8000.', 'info');
+      showToast('Backend gateway is not active on port 8000.', 'info');
     } finally {
       setIsScanning(false);
     }
@@ -356,7 +356,7 @@ export default function DevicesPage({ onNavigateTab }) {
     setDevices((prev) =>
       prev.map((dev) => (dev.id === id ? { ...dev, name: trimmed } : dev))
     );
-    showToast('Nama modul perangkat berhasil diperbarui');
+    showToast('Device module name successfully updated');
     if (user?.id) {
       const updated = devices.find((d) => d.id === id);
       if (updated) {
@@ -601,7 +601,7 @@ export default function DevicesPage({ onNavigateTab }) {
 
           <button
             onClick={signOut}
-            title="Logout dari Akun"
+            title="Sign out of Account"
             className="p-2.5 rounded-full text-slate-400 hover:text-rose-400 hover:bg-rose-500/10 transition-colors cursor-pointer"
           >
             <LogOut className="w-5 h-5" />
@@ -670,14 +670,14 @@ export default function DevicesPage({ onNavigateTab }) {
                             <button
                               onClick={(e) => handleSaveEdit(e, device.id)}
                               className="p-1 hover:text-emerald-400 text-slate-300"
-                              title="Simpan"
+                              title="Save"
                             >
                               <Check className="w-4 h-4" />
                             </button>
                             <button
                               onClick={handleCancelEdit}
                               className="p-1 hover:text-rose-400 text-slate-400"
-                              title="Batal"
+                              title="Cancel"
                             >
                               <X className="w-4 h-4" />
                             </button>
@@ -690,7 +690,7 @@ export default function DevicesPage({ onNavigateTab }) {
                             <button
                               onClick={(e) => handleStartEdit(e, device)}
                               className="opacity-0 group-hover/edit:opacity-100 p-0.5 text-slate-400 hover:text-white transition-opacity"
-                              title="Edit Nama"
+                              title="Edit Name"
                             >
                               <Edit2 className="w-3 h-3" />
                             </button>

@@ -293,7 +293,7 @@ export default function InsightsPage({ onNavigateTab }) {
 
           <button
             onClick={signOut}
-            title="Logout dari Akun"
+            title="Sign out of Account"
             className="p-2.5 rounded-full text-slate-400 hover:text-rose-400 hover:bg-rose-500/10 transition-colors cursor-pointer"
           >
             <LogOut className="w-5 h-5" />

@@ -119,7 +119,7 @@ class ConnectionManager:
             "status": "STANDBY",
             "timestamp": round(time.time() * 1000, 2),
             "mode": "STANDBY", # "HARDWARE" | "STANDBY"
-            "device": "Menunggu Perangkat Terhubung"
+            "device": "Waiting for Device Connection"
         }
         
         # Calibration Offsets (Zero-Point Baseline)
@@ -140,7 +140,7 @@ class ConnectionManager:
                 "id": 1,
                 "time": time.strftime("%H:%M:%S"),
                 "badge": "SYSTEM",
-                "desc": "TEGAR IoT Gateway siap. Mode Real-Time Hardware aktif (Tanpa Simulasi)."
+                "desc": "TEGAR IoT Gateway ready. Real-Time Hardware Mode active (Zero Simulation)."
             }
         ]
 
@@ -154,7 +154,7 @@ class ConnectionManager:
             "status": "STANDBY",
             "timestamp": round(time.time() * 1000, 2),
             "mode": "STANDBY",
-            "device": "Menunggu Perangkat Terhubung"
+            "device": "Waiting for Device Connection"
         }
         await self.broadcast({
             "type": "telemetry",
@@ -248,13 +248,13 @@ class ConnectionManager:
             **self.latest_telemetry
         })
 
-        # Event trigger on status transition to BAHAYA
-        if status == "BAHAYA" and prev_status != "BAHAYA":
+        # Event trigger on status transition to DANGER
+        if (status == "BAHAYA" or status == "DANGER") and prev_status not in ("BAHAYA", "DANGER"):
             event_item = {
                 "id": int(now_ms),
                 "time": time.strftime("%H:%M:%S"),
-                "badge": "BAHAYA",
-                "desc": f"Postur membungkuk terdeteksi! (Pitch: {cal_pitch}°, Jarak: {cal_dist} cm)"
+                "badge": "DANGER",
+                "desc": f"Slouch posture detected! (Pitch: {cal_pitch}°, Distance: {cal_dist} cm)"
             }
             self.recent_events.insert(0, event_item)
             if len(self.recent_events) > 50:
@@ -268,7 +268,7 @@ class ConnectionManager:
             if supabase_client:
                 try:
                     supabase_client.table("telemetry_events").insert({
-                        "event_type": "BAHAYA",
+                        "event_type": "DANGER",
                         "message": event_item["desc"],
                         "metadata": {"distance": cal_dist, "pitch": cal_pitch}
                     }).execute()
@@ -755,7 +755,7 @@ async def pnp_hardware_watcher_loop():
                         "id": int(time.time() * 1000),
                         "time": time.strftime("%H:%M:%S"),
                         "badge": "SYSTEM",
-                        "desc": "Hardware USB dicabut. Menunggu koneksi perangkat IoT fisik."
+                        "desc": "USB hardware disconnected. Waiting for physical IoT device connection."
                     })
 
             # ZERO-SIMULATION: If hardware is not connected, stay in standby idle loop
@@ -897,7 +897,7 @@ async def calibrate_sensor(req: CalibrationRequest):
         "last_calibrated_at": time.strftime("%Y-%m-%d %H:%M:%S")
     })
 
-    log_desc = f"Sensor dikalibrasi ke posisi tegak: Offset pitch {pitch_offset}°, Offset jarak {dist_offset} cm."
+    log_desc = f"Sensors calibrated to ideal upright position: Pitch offset {pitch_offset}°, Distance offset {dist_offset} cm."
     cal_event = {
         "id": int(time.time() * 1000),
         "time": time.strftime("%H:%M:%S"),
@@ -926,7 +926,7 @@ async def calibrate_sensor(req: CalibrationRequest):
 
     return {
         "success": True,
-        "message": "Kalibrasi berhasil diterapkan",
+        "message": "Calibration successfully applied",
         "calibration": manager.calibration
     }
 
