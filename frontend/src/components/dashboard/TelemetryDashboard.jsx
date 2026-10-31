@@ -760,8 +760,12 @@ export default function TelemetryDashboard({ onNavigateTab }) {
     }
   };
 
-  const userName = profile?.full_name || user?.user_metadata?.full_name || 'Dzakii Luqman Faid';
-  const userEmail = user?.email || 'dzakiluqman27@gmail.com';
+  const userName =
+    profile?.full_name ||
+    user?.user_metadata?.full_name ||
+    (user?.email ? user.email.split('@')[0] : 'Operator');
+  const userEmail = user?.email || '';
+  const userInitial = (userName?.[0] || 'U').toUpperCase();
   const distPercent = distance !== null ? Math.min(100, Math.max(0, (distance / 80) * 100)) : 50;
 
   const theme = {
@@ -898,7 +902,7 @@ export default function TelemetryDashboard({ onNavigateTab }) {
               className={`rounded-full border flex items-center gap-2.5 py-1.5 pl-1.5 pr-3.5 cursor-pointer transition-all duration-200 ${theme.navInactive}`}
             >
               <div className="w-7 h-7 rounded-full bg-gradient-to-br from-[#7c3aed] to-[#9764E9] text-white font-semibold text-xs flex items-center justify-center shadow-sm">
-                D
+                {userInitial}
               </div>
               <div className="flex flex-col text-left leading-tight">
                 <span className="text-xs font-semibold">{userName}</span>

@@ -7,7 +7,7 @@ import DevicesPage from './components/devices/DevicesPage';
 import { Loader2 } from 'lucide-react';
 
 function AppContent() {
-  const { currentView, loading, navigateTo } = useAuth();
+  const { currentView, loading, user, navigateTo } = useAuth();
 
   if (loading) {
     return (
@@ -24,12 +24,18 @@ function AppContent() {
         </div>
         <div className="flex items-center gap-2 text-sm font-medium text-zinc-400 font-sans">
           <Loader2 className="w-4 h-4 animate-spin text-[#9764E9]" />
-          <span>Memuat Sistem TEGAR IoT...</span>
+          <span>Loading TEGAR IoT System...</span>
         </div>
       </div>
     );
   }
 
+  // Strict Auth Guard: Unauthenticated users can ONLY see AuthLayout (Login or Register)
+  if (!user) {
+    return <AuthLayout />;
+  }
+
+  // Protected Routes for Authenticated Users:
   // Route: /devices
   if (currentView === 'devices') {
     return (
@@ -56,20 +62,15 @@ function AppContent() {
     );
   }
 
-  // Route: /dashboard
-  if (currentView === 'dashboard') {
-    return (
-      <TelemetryDashboard
-        onNavigateTab={(tab) => {
-          if (tab === 'Insights') navigateTo('insights');
-          else if (tab === 'Devices') navigateTo('devices');
-        }}
-      />
-    );
-  }
-
-  // Route: /login or /register
-  return <AuthLayout />;
+  // Route: /dashboard (Default authenticated view)
+  return (
+    <TelemetryDashboard
+      onNavigateTab={(tab) => {
+        if (tab === 'Insights') navigateTo('insights');
+        else if (tab === 'Devices') navigateTo('devices');
+      }}
+    />
+  );
 }
 
 export default function App() {

@@ -10,21 +10,18 @@ export function AuthProvider({ children }) {
   const [loading, setLoading] = useState(true);
 
   // View state: 'login' | 'register' | 'dashboard' | 'insights' | 'devices' | 'preferences'
+  // Unauthenticated users start at 'login' or 'register'
   const determineInitialView = () => {
     const path = window.location.pathname.toLowerCase();
     if (path === '/register') return 'register';
-    if (path === '/login') return 'login';
-    if (path === '/insights') return 'insights';
-    if (path === '/devices') return 'devices';
-    if (path === '/preferences') return 'preferences';
-    return 'dashboard';
+    return 'login';
   };
 
   const [currentView, setCurrentView] = useState(determineInitialView);
 
   // Fetch or refresh user profile from public.profiles
   const fetchProfile = useCallback(async (userId, fallbackEmail = '') => {
-    if (!userId) {
+    if (!userId || !supabase) {
       setProfile(null);
       return null;
     }
@@ -39,7 +36,6 @@ export function AuthProvider({ children }) {
         setProfile(data);
         return data;
       } else {
-        // Fallback to metadata
         const fallback = {
           id: userId,
           email: fallbackEmail,
@@ -67,7 +63,12 @@ export function AuthProvider({ children }) {
     if (target === 'register' || target === '/register') {
       viewName = 'register';
       urlPath = '/register';
-    } else if (target === 'dashboard' || target === '/dashboard' || target === 'overview' || target === '/overview') {
+    } else if (
+      target === 'dashboard' ||
+      target === '/dashboard' ||
+      target === 'overview' ||
+      target === '/overview'
+    ) {
       viewName = 'dashboard';
       urlPath = '/dashboard';
     } else if (target === 'insights' || target === '/insights') {
@@ -112,24 +113,55 @@ export function AuthProvider({ children }) {
 
     async function initializeAuth() {
       try {
-        const { data: { session: initialSession }, error } = await supabase.auth.getSession();
-        if (error) {
-          console.warn('Error fetching Supabase session:', error.message);
+        if (!supabase) {
+          if (mounted) {
+            setUser(null);
+            setSession(null);
+            setProfile(null);
+            setLoading(false);
+          }
+          return;
         }
-        if (mounted) {
-          setSession(initialSession);
-          setUser(initialSession?.user || null);
-          if (initialSession?.user) {
-            await fetchProfile(initialSession.user.id, initialSession.user.email);
-            // If already logged in and at /login or /register, navigate to dashboard
+
+        const {
+          data: { session: initialSession },
+          error,
+        } = await supabase.auth.getSession();
+
+        if (error || !initialSession || !initialSession.user) {
+          if (mounted) {
+            setSession(null);
+            setUser(null);
+            setProfile(null);
             const path = window.location.pathname.toLowerCase();
-            if (path === '/login' || path === '/register' || path === '/') {
-              navigateTo('dashboard');
+            if (path !== '/register') {
+              navigateTo('login');
             }
+          }
+        } else if (mounted) {
+          setSession(initialSession);
+          setUser(initialSession.user);
+          await fetchProfile(initialSession.user.id, initialSession.user.email);
+
+          const path = window.location.pathname.toLowerCase();
+          if (path === '/login' || path === '/register' || path === '/') {
+            navigateTo('dashboard');
+          } else {
+            // Restore requested authenticated view
+            if (path === '/devices') setCurrentView('devices');
+            else if (path === '/insights') setCurrentView('insights');
+            else if (path === '/preferences') setCurrentView('preferences');
+            else setCurrentView('dashboard');
           }
         }
       } catch (err) {
         console.error('Auth initialization error:', err);
+        if (mounted) {
+          setUser(null);
+          setSession(null);
+          setProfile(null);
+          navigateTo('login');
+        }
       } finally {
         if (mounted) setLoading(false);
       }
@@ -138,30 +170,45 @@ export function AuthProvider({ children }) {
     initializeAuth();
 
     // Subscribe to Supabase auth events
-    const { data: { subscription } } = supabase.auth.onAuthStateChange(async (event, newSession) => {
-      if (!mounted) return;
-      setSession(newSession);
-      const currentUser = newSession?.user || null;
-      setUser(currentUser);
+    if (supabase) {
+      const {
+        data: { subscription },
+      } = supabase.auth.onAuthStateChange(async (event, newSession) => {
+        if (!mounted) return;
 
-      if (currentUser) {
-        await fetchProfile(currentUser.id, currentUser.email);
-      } else {
-        setProfile(null);
-      }
-    });
+        if (event === 'SIGNED_OUT' || !newSession || !newSession.user) {
+          setSession(null);
+          setUser(null);
+          setProfile(null);
+          const path = window.location.pathname.toLowerCase();
+          if (path !== '/register') {
+            navigateTo('login');
+          }
+        } else if (newSession?.user) {
+          setSession(newSession);
+          setUser(newSession.user);
+          await fetchProfile(newSession.user.id, newSession.user.email);
+        }
+      });
 
-    return () => {
-      mounted = false;
-      if (subscription?.unsubscribe) {
-        subscription.unsubscribe();
-      }
-    };
+      return () => {
+        mounted = false;
+        if (subscription?.unsubscribe) {
+          subscription.unsubscribe();
+        }
+      };
+    } else {
+      if (mounted) setLoading(false);
+    }
   }, [fetchProfile, navigateTo]);
 
   // Sign In implementation
   const signIn = async ({ email, password, rememberMe = false }) => {
     try {
+      if (!supabase) {
+        return { data: null, error: { message: 'Database connection offline.' } };
+      }
+
       const { data, error } = await supabase.auth.signInWithPassword({
         email: email.trim(),
         password,
@@ -188,7 +235,7 @@ export function AuthProvider({ children }) {
     } catch (err) {
       return {
         data: null,
-        error: { message: err?.message || 'Terjadi kesalahan sistem saat mencoba login.' },
+        error: { message: err?.message || 'System error occurred while signing in.' },
       };
     }
   };
@@ -196,6 +243,10 @@ export function AuthProvider({ children }) {
   // Sign Up implementation
   const signUp = async ({ email, password, fullName }) => {
     try {
+      if (!supabase) {
+        return { data: null, error: { message: 'Database connection offline.' } };
+      }
+
       const cleanEmail = email.trim();
       const cleanName = fullName.trim();
 
@@ -213,18 +264,15 @@ export function AuthProvider({ children }) {
         return { data: null, error };
       }
 
-      // Map into public.profiles schema immediately as client-side backup
       if (data?.user) {
         await syncUserProfile(data.user, { full_name: cleanName });
         setUser(data.user);
         setSession(data.session);
         await fetchProfile(data.user.id, cleanEmail);
 
-        // Email confirmation is disabled in Supabase, navigate directly to dashboard
         if (data.session) {
           navigateTo('dashboard');
         } else if (data.user) {
-          // If session wasn't directly created in response, immediately sign in with the new credentials
           const signInRes = await supabase.auth.signInWithPassword({
             email: cleanEmail,
             password,
@@ -247,20 +295,50 @@ export function AuthProvider({ children }) {
     }
   };
 
-  // Sign Out implementation
+  // Completely wipe all sessions on Sign Out
   const signOut = async () => {
     try {
-      await supabase.auth.signOut();
-      setUser(null);
-      setSession(null);
-      setProfile(null);
-      navigateTo('login');
+      // 1. Tell Supabase client to revoke/clear current session
+      if (supabase) {
+        await supabase.auth.signOut({ scope: 'local' }).catch(() => {});
+      }
     } catch (err) {
-      console.error('Sign out error:', err);
-      // Force local clean
+      console.warn('Sign out warning:', err);
+    } finally {
+      // 2. Completely remove any Supabase auth tokens from localStorage and sessionStorage
+      try {
+        for (let i = localStorage.length - 1; i >= 0; i--) {
+          const key = localStorage.key(i);
+          if (
+            key &&
+            (key.startsWith('sb-') ||
+              key.includes('auth-token') ||
+              key.includes('supabase.auth') ||
+              key === 'supabase.auth.token')
+          ) {
+            localStorage.removeItem(key);
+          }
+        }
+        for (let i = sessionStorage.length - 1; i >= 0; i--) {
+          const key = sessionStorage.key(i);
+          if (
+            key &&
+            (key.startsWith('sb-') ||
+              key.includes('auth-token') ||
+              key.includes('supabase.auth') ||
+              key === 'supabase.auth.token')
+          ) {
+            sessionStorage.removeItem(key);
+          }
+        }
+      } catch {}
+
+      // 3. Clear all React state
       setUser(null);
       setSession(null);
       setProfile(null);
+
+      // 4. Force navigation to /login
       navigateTo('login');
     }
   };
