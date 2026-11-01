@@ -4,6 +4,7 @@ import AuthLayout from './components/auth/AuthLayout';
 import TelemetryDashboard from './components/dashboard/TelemetryDashboard';
 import InsightsPage from './components/insights/InsightsPage';
 import DevicesPage from './components/devices/DevicesPage';
+import PreferencesPage from './components/preferences/PreferencesPage';
 import { Loader2 } from 'lucide-react';
 
 function AppContent() {
@@ -44,6 +45,7 @@ function AppContent() {
           if (tab === 'Dashboard' || tab === 'Overview') navigateTo('dashboard');
           else if (tab === 'Insights') navigateTo('insights');
           else if (tab === 'Devices') navigateTo('devices');
+          else if (tab === 'Preferences') navigateTo('preferences');
         }}
       />
     );
@@ -57,6 +59,21 @@ function AppContent() {
           if (tab === 'Dashboard' || tab === 'Overview') navigateTo('dashboard');
           else if (tab === 'Devices') navigateTo('devices');
           else if (tab === 'Insights') navigateTo('insights');
+          else if (tab === 'Preferences') navigateTo('preferences');
+        }}
+      />
+    );
+  }
+
+  // Route: /preferences
+  if (currentView === 'preferences') {
+    return (
+      <PreferencesPage
+        onNavigateTab={(tab) => {
+          if (tab === 'Dashboard' || tab === 'Overview') navigateTo('dashboard');
+          else if (tab === 'Insights') navigateTo('insights');
+          else if (tab === 'Devices') navigateTo('devices');
+          else if (tab === 'Preferences') navigateTo('preferences');
         }}
       />
     );
@@ -66,8 +83,10 @@ function AppContent() {
   return (
     <TelemetryDashboard
       onNavigateTab={(tab) => {
-        if (tab === 'Insights') navigateTo('insights');
+        if (tab === 'Dashboard' || tab === 'Overview') navigateTo('dashboard');
+        else if (tab === 'Insights') navigateTo('insights');
         else if (tab === 'Devices') navigateTo('devices');
+        else if (tab === 'Preferences') navigateTo('preferences');
       }}
     />
   );

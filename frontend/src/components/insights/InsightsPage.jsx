@@ -7,6 +7,7 @@ import {
   LayoutGrid,
   TrendingUp,
   Network,
+  Sliders,
   LogOut,
   RefreshCw,
 } from 'lucide-react';
@@ -86,6 +87,9 @@ export default function InsightsPage({ onNavigateTab }) {
     } else if (tab === 'Devices') {
       if (onNavigateTab) onNavigateTab('Devices');
       if (navigateTo) navigateTo('devices');
+    } else if (tab === 'Preferences') {
+      if (onNavigateTab) onNavigateTab('Preferences');
+      if (navigateTo) navigateTo('preferences');
     } else if (onNavigateTab) {
       onNavigateTab(tab);
     }
@@ -292,6 +296,14 @@ export default function InsightsPage({ onNavigateTab }) {
               title="Devices Management"
             >
               <Network className="w-5 h-5" />
+            </button>
+
+            <button
+              onClick={() => handleTabClick('Preferences')}
+              className="w-11 h-11 rounded-full text-slate-400 hover:text-white hover:bg-slate-800/40 flex items-center justify-center transition-all cursor-pointer"
+              title="Preferences"
+            >
+              <Sliders className="w-5 h-5" />
             </button>
           </div>
 

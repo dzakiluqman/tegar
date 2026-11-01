@@ -17,6 +17,7 @@ import {
   Video,
   CheckCircle2,
   Network,
+  Sliders,
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { syncDeviceToSupabase } from '../../lib/supabase';
@@ -206,6 +207,9 @@ export default function DevicesPage({ onNavigateTab }) {
     } else if (tab === 'Devices') {
       if (onNavigateTab) onNavigateTab('Devices');
       if (navigateTo) navigateTo('devices');
+    } else if (tab === 'Preferences') {
+      if (onNavigateTab) onNavigateTab('Preferences');
+      if (navigateTo) navigateTo('preferences');
     } else if (onNavigateTab) {
       onNavigateTab(tab);
     }
@@ -601,6 +605,14 @@ export default function DevicesPage({ onNavigateTab }) {
             >
               <Network className="w-5 h-5 text-white" />
             </div>
+
+            <button
+              onClick={() => handleTabClick('Preferences')}
+              className="w-11 h-11 rounded-full text-slate-400 hover:text-white hover:bg-slate-800/40 flex items-center justify-center transition-all cursor-pointer"
+              title="Preferences"
+            >
+              <Sliders className="w-5 h-5" />
+            </button>
           </div>
 
           <button
@@ -718,7 +730,7 @@ export default function DevicesPage({ onNavigateTab }) {
                       <div>
                         <span className="block text-xs text-slate-400 font-normal mb-1">Connection Link</span>
                         <div className="flex items-center gap-2 text-slate-300 text-xs font-normal">
-                          <span className="w-3.5 h-1.5 rounded-full border border-emerald-400 bg-emerald-400/20 shrink-0 inline-block" />
+                          <span className="w-3.5 h-1.5 rounded-full border border-teal-400 bg-teal-400/20 shrink-0 inline-block" />
                           <span className="truncate">{device.connectionLink}</span>
                         </div>
                       </div>
