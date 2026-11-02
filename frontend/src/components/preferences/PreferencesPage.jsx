@@ -15,20 +15,18 @@ import {
   VolumeX,
   User,
   ShieldCheck,
-  Sparkles,
-  RotateCcw,
-  Save,
+  SlidersHorizontal,
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 
 const DEFAULT_PREFERENCES = {
-  // Posture Sensitivity Level: 'relaxed' | 'balanced' | 'strict'
+  // Posture Sensitivity: 'relaxed' | 'balanced' | 'strict'
   sensitivityLevel: 'balanced',
   // Notifications & Sound
   desktopNotifications: false,
   soundAlerts: true,
   // Appearance
-  themeMode: 'dark', // 'dark' | 'light'
+  themeMode: 'dark',
 };
 
 export default function PreferencesPage({ onNavigateTab }) {
@@ -43,7 +41,7 @@ export default function PreferencesPage({ onNavigateTab }) {
   const [isProfileOpen, setIsProfileOpen] = useState(false);
   const [isNotificationsOpen, setIsNotificationsOpen] = useState(false);
 
-  // Notification Toast state
+  // Toast feedback state
   const [toast, setToast] = useState(null);
 
   // Preferences State with localStorage persistence
@@ -55,9 +53,13 @@ export default function PreferencesPage({ onNavigateTab }) {
         return {
           ...DEFAULT_PREFERENCES,
           ...parsed,
-          // Sync sensitivity level with legacy sensitivityMode if present
           sensitivityLevel: parsed.sensitivityLevel || parsed.sensitivityMode || 'balanced',
-          soundAlerts: parsed.soundAlerts !== undefined ? parsed.soundAlerts : (parsed.buzzerEnabled !== undefined ? parsed.buzzerEnabled : true),
+          soundAlerts:
+            parsed.soundAlerts !== undefined
+              ? parsed.soundAlerts
+              : parsed.buzzerEnabled !== undefined
+              ? parsed.buzzerEnabled
+              : true,
         };
       }
     } catch {}
@@ -102,7 +104,7 @@ export default function PreferencesPage({ onNavigateTab }) {
   const userEmail = user?.email || profile?.email || 'operator@tegar.io';
   const userInitial = (userName?.[0] || 'U').toUpperCase();
 
-  // Navigation tab items: Overview, Insights, Devices, Preferences
+  // Navigation tabs: Overview, Insights, Devices, Preferences
   const navTabs = ['Overview', 'Insights', 'Devices', 'Preferences'];
   const activeTab = 'Preferences';
 
@@ -128,7 +130,7 @@ export default function PreferencesPage({ onNavigateTab }) {
     setToast({ message, type });
     setTimeout(() => {
       setToast(null);
-    }, 3200);
+    }, 3000);
   };
 
   const handleUpdate = (key, value) => {
@@ -142,11 +144,11 @@ export default function PreferencesPage({ onNavigateTab }) {
     try {
       localStorage.setItem('tegar_preferences', JSON.stringify(prefs));
       setIsDirty(false);
-      showToast('Preferences updated successfully!');
+      showToast('Preferences updated successfully');
     } catch {
-      showToast('Failed to save preferences locally.', 'error');
+      showToast('Failed to save preferences locally', 'error');
     } finally {
-      setTimeout(() => setIsSaving(false), 300);
+      setTimeout(() => setIsSaving(false), 250);
     }
   };
 
@@ -154,7 +156,7 @@ export default function PreferencesPage({ onNavigateTab }) {
   const handleReset = () => {
     setPrefs(DEFAULT_PREFERENCES);
     setIsDirty(true);
-    showToast('Reset to default ergonomic values.', 'info');
+    showToast('Reset to default values', 'info');
   };
 
   // Clean Theme Tokens Matching Existing System
@@ -162,12 +164,10 @@ export default function PreferencesPage({ onNavigateTab }) {
     bg: isDark ? 'bg-[#090d16]' : 'bg-[#f4f6fa]',
     text: isDark ? 'text-white' : 'text-slate-900',
     card: isDark
-      ? 'bg-[#10121d] border-[#1f2233] text-white shadow-xl shadow-black/30'
+      ? 'bg-[#10121d] border-[#1f2233] text-white shadow-xl shadow-black/20'
       : 'bg-white/95 border-slate-200/90 text-slate-800 shadow-xl shadow-slate-200/50',
-    innerFeed: isDark ? 'bg-[#090a10] border-[#1c1d2e]' : 'bg-slate-50 border-slate-200',
-    sidebar: isDark
-      ? 'bg-[#10121d] border-[#1f2233]'
-      : 'bg-white/95 border-slate-200/90 shadow-md',
+    innerBox: isDark ? 'bg-[#090a10] border-[#1c1d2e]' : 'bg-slate-50 border-slate-200',
+    sidebar: isDark ? 'bg-[#10121d] border-[#1f2233]' : 'bg-white/95 border-slate-200/90 shadow-md',
     navInactive: isDark
       ? 'border-[#232438] bg-[#13141f]/80 text-slate-300 hover:text-white hover:bg-slate-800/60'
       : 'border-slate-200 bg-white/90 text-slate-600 hover:text-slate-900 shadow-sm',
@@ -185,10 +185,8 @@ export default function PreferencesPage({ onNavigateTab }) {
       {toast && (
         <div className="fixed top-5 right-5 z-50 animate-in fade-in slide-in-from-top-3 duration-200 pointer-events-none">
           <div
-            className={`flex items-center gap-2.5 px-4 py-3 rounded-2xl border text-sm font-medium shadow-2xl backdrop-blur-md ${
-              toast.type === 'info'
-                ? 'bg-[#1a1b2e]/95 border-purple-500/40 text-purple-200'
-                : toast.type === 'error'
+            className={`flex items-center gap-2.5 px-4 py-2.5 rounded-2xl border text-sm font-medium shadow-2xl backdrop-blur-md ${
+              toast.type === 'error'
                 ? 'bg-[#2a0e12]/95 border-rose-500/40 text-rose-300'
                 : 'bg-[#0d2218]/95 border-emerald-500/40 text-emerald-300'
             }`}
@@ -361,7 +359,7 @@ export default function PreferencesPage({ onNavigateTab }) {
           </button>
         </aside>
 
-        {/* Preferences Main Container */}
+        {/* Preferences Main Content Area */}
         <div className="flex-1 w-full flex flex-col gap-6">
           {/* Page Heading & Primary Save Button */}
           <div className="w-full flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-1">
@@ -370,7 +368,7 @@ export default function PreferencesPage({ onNavigateTab }) {
                 Preferences
               </h1>
               <p className={`text-xs sm:text-sm ${theme.muted} mt-1`}>
-                Configure your account, alerts, sensitivity, and interface preferences.
+                Manage your system settings, posture thresholds, and notifications.
               </p>
             </div>
 
@@ -378,11 +376,9 @@ export default function PreferencesPage({ onNavigateTab }) {
               {isDirty && (
                 <button
                   onClick={handleReset}
-                  className="px-4 py-2.5 rounded-full text-xs sm:text-sm font-medium border border-slate-700 hover:bg-slate-800/50 text-slate-300 transition-colors cursor-pointer flex items-center gap-1.5"
-                  title="Reset to default settings"
+                  className="px-4 py-2 rounded-full text-xs font-medium text-slate-400 hover:text-white transition-colors cursor-pointer"
                 >
-                  <RotateCcw className="w-3.5 h-3.5" />
-                  <span>Reset</span>
+                  Reset
                 </button>
               )}
 
@@ -392,150 +388,111 @@ export default function PreferencesPage({ onNavigateTab }) {
                 disabled={isSaving}
                 className="px-6 py-2.5 rounded-full text-xs sm:text-sm font-medium transition-all duration-200 cursor-pointer flex items-center gap-2 bg-gradient-to-r from-[#28293F] to-[#9764E9] text-white shadow-lg shadow-[#9764E9]/25 hover:shadow-[#9764E9]/40 hover:scale-[1.02] active:scale-[0.98] border border-purple-400/30 shrink-0 disabled:opacity-70 disabled:cursor-not-allowed"
               >
-                <Save className="w-4 h-4" />
+                <Check className="w-4 h-4" />
                 <span>{isSaving ? 'Saving...' : 'Save Changes'}</span>
               </button>
             </div>
           </div>
 
-          {/* 2-Column Clean Bento-Grid */}
+          {/* Balanced 2-Column Clean Bento-Grid */}
           <div className="w-full grid grid-cols-1 lg:grid-cols-12 gap-6 items-stretch">
-            {/* LEFT COLUMN: Account Profile Card & Appearance Mode (6 cols) */}
+            {/* LEFT COLUMN: Account Profile & Appearance Mode (6 cols) */}
             <div className="lg:col-span-6 flex flex-col gap-6">
               {/* 1. Account Profile Card */}
               <div className={`rounded-3xl p-6 sm:p-7 border ${theme.card} flex flex-col justify-between`}>
                 <div>
-                  <div className="flex items-center justify-between mb-5">
-                    <div className="flex items-center gap-2.5">
-                      <User className="w-4 h-4 text-[#9764E9]" />
-                      <h2 className="font-semibold text-base sm:text-lg tracking-tight">
-                        Account Profile
-                      </h2>
-                    </div>
-                    <span className="text-[11px] font-mono border rounded-full px-2.5 py-0.5 border-purple-500/30 text-purple-300 bg-purple-500/10">
-                      Cloud Verified
-                    </span>
+                  <div className="flex items-center gap-2.5 mb-5">
+                    <User className="w-4 h-4 text-[#9764E9]" />
+                    <h2 className="font-semibold text-base sm:text-lg tracking-tight text-white">
+                      Account Profile
+                    </h2>
                   </div>
 
-                  <p className={`text-xs ${theme.muted} mb-6`}>
-                    Summary of your authenticated operator profile and role privileges.
-                  </p>
-
-                  {/* Profile Capsule */}
-                  <div className={`p-4 rounded-2xl border ${theme.innerFeed} flex items-center justify-between`}>
-                    <div className="flex items-center gap-3.5">
-                      <div className="w-12 h-12 rounded-2xl bg-gradient-to-br from-[#7c3aed] to-[#9764E9] text-white font-semibold text-base flex items-center justify-center shadow-md">
-                        {userInitial}
-                      </div>
-                      <div>
-                        <h3 className="text-sm font-semibold text-white leading-tight">
+                  {/* Profile Summary Row */}
+                  <div className="flex items-center gap-4">
+                    <div className="w-12 h-12 rounded-full bg-gradient-to-br from-[#7c3aed] to-[#9764E9] text-white font-semibold text-base flex items-center justify-center shadow-md shrink-0">
+                      {userInitial}
+                    </div>
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center gap-2">
+                        <h3 className="text-sm font-semibold text-white truncate">
                           {userName}
                         </h3>
-                        <span className="text-xs text-slate-400 font-mono mt-0.5 block">
-                          {userEmail}
+                        <span className="text-[11px] font-medium text-purple-300 bg-purple-500/10 px-2.5 py-0.5 rounded-full border border-purple-500/20 shrink-0">
+                          Operator
                         </span>
                       </div>
+                      <p className="text-xs text-slate-400 font-mono truncate mt-0.5">
+                        {userEmail}
+                      </p>
                     </div>
-
-                    <span className="text-[10px] font-mono font-medium text-purple-300 bg-purple-500/20 px-3 py-1 rounded-full border border-purple-500/30">
-                      Operator / Admin
-                    </span>
                   </div>
 
-                  {/* Account Security & Privileges Info */}
-                  <div className="mt-4 pt-4 border-t border-slate-800/40 grid grid-cols-2 gap-3 text-xs">
-                    <div>
-                      <span className="block text-[11px] text-slate-400 mb-0.5">Authentication</span>
-                      <span className="text-slate-200 font-medium flex items-center gap-1.5">
+                  {/* Clean Metadata Rows */}
+                  <div className="mt-6 pt-5 border-t border-[#1f2233] space-y-2.5 text-xs">
+                    <div className="flex items-center justify-between gap-4">
+                      <span className="text-slate-400">Authentication</span>
+                      <span className="text-slate-200">Supabase Cloud Auth</span>
+                    </div>
+                    <div className="flex items-center justify-between gap-4">
+                      <span className="text-slate-400">Account Status</span>
+                      <span className="text-emerald-400 font-medium flex items-center gap-1.5">
                         <ShieldCheck className="w-3.5 h-3.5 text-emerald-400" />
-                        Supabase Auth
+                        Verified & Active
                       </span>
                     </div>
-                    <div>
-                      <span className="block text-[11px] text-slate-400 mb-0.5">System Access</span>
-                      <span className="text-slate-200 font-medium">IoT Hardware Gateway</span>
+                    <div className="flex items-center justify-between gap-4">
+                      <span className="text-slate-400">Hardware Gateway</span>
+                      <span className="text-slate-200">TEGAR IoT NodeMCU</span>
                     </div>
                   </div>
                 </div>
               </div>
 
-              {/* 2. Appearance / Theme Mode Card */}
+              {/* 2. Appearance & Theme Mode Card */}
               <div className={`rounded-3xl p-6 sm:p-7 border ${theme.card} flex flex-col justify-between`}>
                 <div>
-                  <div className="flex items-center justify-between mb-5">
-                    <div className="flex items-center gap-2.5">
-                      <Sun className="w-4 h-4 text-[#9764E9]" />
-                      <h2 className="font-semibold text-base sm:text-lg tracking-tight">
-                        Appearance & Theme Mode
-                      </h2>
-                    </div>
-                    <span className="text-[11px] font-mono border rounded-full px-2.5 py-0.5 border-purple-500/30 text-purple-300 bg-purple-500/10">
-                      {isDark ? 'Dark Slate' : 'Light Mode'}
-                    </span>
+                  <div className="flex items-center gap-2.5 mb-5">
+                    <Sun className="w-4 h-4 text-[#9764E9]" />
+                    <h2 className="font-semibold text-base sm:text-lg tracking-tight text-white">
+                      Appearance & Theme
+                    </h2>
                   </div>
 
-                  <p className={`text-xs ${theme.muted} mb-6`}>
-                    Choose the interface theme that best suits your ambient lighting.
-                  </p>
-
-                  {/* Visual Theme Selector Cards */}
-                  <div className="grid grid-cols-2 gap-3.5">
-                    {/* Dark Slate Option */}
-                    <div
-                      onClick={() => toggleTheme('dark')}
-                      className={`p-4 rounded-2xl border transition-all cursor-pointer flex flex-col justify-between ${
-                        isDark
-                          ? 'border-[#9764E9] ring-1 ring-[#9764E9]/40 bg-[#161726]'
-                          : 'border-slate-800/60 bg-[#090a10] hover:border-slate-700'
-                      }`}
-                    >
-                      <div className="flex items-center justify-between mb-3">
-                        <Moon className="w-4 h-4 text-purple-300" />
-                        <div
-                          className={`w-4 h-4 rounded-full border flex items-center justify-center ${
-                            isDark
-                              ? 'border-[#9764E9] bg-[#9764E9]'
-                              : 'border-slate-600 bg-transparent'
-                          }`}
-                        >
-                          {isDark && <Check className="w-2.5 h-2.5 text-white" />}
-                        </div>
-                      </div>
-                      <div>
-                        <h4 className="text-xs font-semibold text-white">Dark Slate</h4>
-                        <p className="text-[11px] text-slate-400 mt-0.5">
-                          High contrast deep dark mode
-                        </p>
-                      </div>
+                  {/* Theme Selector Row */}
+                  <div className="flex items-center justify-between gap-4">
+                    <div>
+                      <h3 className="text-sm font-medium text-white">Interface Theme</h3>
+                      <p className="text-xs text-slate-400 mt-0.5">
+                        Select your preferred workspace lighting mode.
+                      </p>
                     </div>
 
-                    {/* Light Workspace Option */}
-                    <div
-                      onClick={() => toggleTheme('light')}
-                      className={`p-4 rounded-2xl border transition-all cursor-pointer flex flex-col justify-between ${
-                        !isDark
-                          ? 'border-[#9764E9] ring-1 ring-[#9764E9]/40 bg-[#161726]'
-                          : 'border-slate-800/60 bg-[#090a10] hover:border-slate-700'
-                      }`}
-                    >
-                      <div className="flex items-center justify-between mb-3">
-                        <Sun className="w-4 h-4 text-amber-300" />
-                        <div
-                          className={`w-4 h-4 rounded-full border flex items-center justify-center ${
-                            !isDark
-                              ? 'border-[#9764E9] bg-[#9764E9]'
-                              : 'border-slate-600 bg-transparent'
-                          }`}
-                        >
-                          {!isDark && <Check className="w-2.5 h-2.5 text-white" />}
-                        </div>
-                      </div>
-                      <div>
-                        <h4 className="text-xs font-semibold text-white">Light Workspace</h4>
-                        <p className="text-[11px] text-slate-400 mt-0.5">
-                          Soft high-clarity daylight theme
-                        </p>
-                      </div>
+                    <div className="bg-[#090a10] border border-[#1f2233] p-1 rounded-full inline-flex items-center gap-1 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => toggleTheme('dark')}
+                        className={`px-3 py-1.5 rounded-full text-xs font-medium flex items-center gap-1.5 transition-all cursor-pointer ${
+                          isDark
+                            ? 'bg-gradient-to-r from-[#28293F] to-[#9764E9] text-white shadow-sm'
+                            : 'text-slate-400 hover:text-white'
+                        }`}
+                      >
+                        <Moon className="w-3.5 h-3.5" />
+                        <span>Dark</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => toggleTheme('light')}
+                        className={`px-3 py-1.5 rounded-full text-xs font-medium flex items-center gap-1.5 transition-all cursor-pointer ${
+                          !isDark
+                            ? 'bg-gradient-to-r from-[#28293F] to-[#9764E9] text-white shadow-sm'
+                            : 'text-slate-400 hover:text-white'
+                        }`}
+                      >
+                        <Sun className="w-3.5 h-3.5" />
+                        <span>Light</span>
+                      </button>
                     </div>
                   </div>
                 </div>
@@ -547,94 +504,81 @@ export default function PreferencesPage({ onNavigateTab }) {
               {/* 3. Posture Sensitivity Level */}
               <div className={`rounded-3xl p-6 sm:p-7 border ${theme.card} flex flex-col justify-between`}>
                 <div>
-                  <div className="flex items-center justify-between mb-5">
-                    <div className="flex items-center gap-2.5">
-                      <Sparkles className="w-4 h-4 text-[#9764E9]" />
-                      <h2 className="font-semibold text-base sm:text-lg tracking-tight">
-                        Posture Sensitivity Level
-                      </h2>
-                    </div>
-                    <span className="text-[11px] font-mono border rounded-full px-2.5 py-0.5 border-purple-500/30 text-purple-300 bg-purple-500/10 capitalize">
-                      {prefs.sensitivityLevel}
-                    </span>
+                  <div className="flex items-center gap-2.5 mb-4">
+                    <SlidersHorizontal className="w-4 h-4 text-[#9764E9]" />
+                    <h2 className="font-semibold text-base sm:text-lg tracking-tight text-white">
+                      Posture Sensitivity
+                    </h2>
                   </div>
 
-                  <p className={`text-xs ${theme.muted} mb-6`}>
-                    Select how strictly the AI monitors your ergonomic posture and alerts you.
+                  <p className="text-xs text-slate-400 mb-4">
+                    Choose how strictly the AI monitors your ergonomic posture.
                   </p>
 
-                  {/* 3 Simple Level Selectors: Relaxed, Balanced, Strict */}
-                  <div className="space-y-3">
-                    {[
-                      {
-                        id: 'relaxed',
-                        title: 'Relaxed',
-                        badge: 'Casual Monitoring',
-                        desc: 'Tolerates natural movement and casual shifts. Best for long study sessions.',
-                        specs: 'Distance > 30 cm • Pitch ±22° • 5s Alert Delay',
-                      },
-                      {
-                        id: 'balanced',
-                        title: 'Balanced',
-                        badge: 'Recommended',
-                        desc: 'Standard ergonomic posture discipline balanced with everyday comfort.',
-                        specs: 'Distance > 35 cm • Pitch ±18° • 3s Alert Delay',
-                      },
-                      {
-                        id: 'strict',
-                        title: 'Strict',
-                        badge: 'High Discipline',
-                        desc: 'Rigorous posture enforcement for optimal spinal health and rehabilitation.',
-                        specs: 'Distance > 40 cm • Pitch ±12° • 2s Alert Delay',
-                      },
-                    ].map((lvl) => {
-                      const isSelected = prefs.sensitivityLevel === lvl.id;
+                  {/* Sleek Segmented Level Switcher */}
+                  <div className="w-full bg-[#090a10] border border-[#1f2233] p-1 rounded-full grid grid-cols-3 gap-1">
+                    {['relaxed', 'balanced', 'strict'].map((level) => {
+                      const isSelected = prefs.sensitivityLevel === level;
                       return (
-                        <div
-                          key={lvl.id}
-                          onClick={() => handleUpdate('sensitivityLevel', lvl.id)}
-                          className={`p-4 rounded-2xl border transition-all cursor-pointer relative ${
+                        <button
+                          key={level}
+                          type="button"
+                          onClick={() => handleUpdate('sensitivityLevel', level)}
+                          className={`py-2 text-xs font-medium rounded-full capitalize transition-all cursor-pointer ${
                             isSelected
-                              ? 'border-[#9764E9] ring-1 ring-[#9764E9]/40 bg-[#161726]'
-                              : 'border-slate-800/60 bg-[#090a10] hover:border-slate-700'
+                              ? 'bg-gradient-to-r from-[#28293F] to-[#9764E9] text-white shadow-md'
+                              : 'text-slate-400 hover:text-white'
                           }`}
                         >
-                          <div className="flex items-center justify-between mb-1.5">
-                            <div className="flex items-center gap-2">
-                              <h4 className="text-sm font-semibold text-white">{lvl.title}</h4>
-                              <span
-                                className={`text-[10px] font-mono px-2 py-0.5 rounded-full ${
-                                  lvl.id === 'balanced'
-                                    ? 'bg-purple-500/20 text-purple-300 border border-purple-500/30'
-                                    : 'bg-slate-800 text-slate-400'
-                                }`}
-                              >
-                                {lvl.badge}
-                              </span>
-                            </div>
-
-                            {/* Radio Circle */}
-                            <div
-                              className={`w-4 h-4 rounded-full border flex items-center justify-center transition-colors ${
-                                isSelected
-                                  ? 'border-[#9764E9] bg-[#9764E9]'
-                                  : 'border-slate-600 bg-transparent'
-                              }`}
-                            >
-                              {isSelected && <Check className="w-2.5 h-2.5 text-white" />}
-                            </div>
-                          </div>
-
-                          <p className={`text-xs ${theme.muted} leading-relaxed mb-2`}>
-                            {lvl.desc}
-                          </p>
-
-                          <span className="text-[10px] font-mono text-purple-300/80 block">
-                            {lvl.specs}
-                          </span>
-                        </div>
+                          {level}
+                        </button>
                       );
                     })}
+                  </div>
+
+                  {/* Clean Sensitivity Details Box */}
+                  <div className="mt-4 p-4 rounded-2xl bg-[#090a10] border border-[#1c1d2e] space-y-3">
+                    <p className="text-xs text-slate-300 leading-relaxed">
+                      {prefs.sensitivityLevel === 'relaxed' &&
+                        'Tolerates natural movement and casual shifts. Best for prolonged study or relaxed desk sessions.'}
+                      {prefs.sensitivityLevel === 'balanced' &&
+                        'Standard ergonomic posture discipline balanced with everyday comfort. Recommended for typical work sessions.'}
+                      {prefs.sensitivityLevel === 'strict' &&
+                        'High-precision posture enforcement for optimal spinal alignment. Alerts trigger quickly upon slouching.'}
+                    </p>
+
+                    <div className="pt-3 border-t border-[#1f2233] space-y-2 text-xs">
+                      <div className="flex items-center justify-between text-slate-400">
+                        <span>Safe Distance Threshold</span>
+                        <span className="text-slate-200 font-mono">
+                          {prefs.sensitivityLevel === 'relaxed'
+                            ? '> 30 cm'
+                            : prefs.sensitivityLevel === 'balanced'
+                            ? '> 35 cm'
+                            : '> 40 cm'}
+                        </span>
+                      </div>
+                      <div className="flex items-center justify-between text-slate-400">
+                        <span>Neck Tilt Tolerance</span>
+                        <span className="text-slate-200 font-mono">
+                          {prefs.sensitivityLevel === 'relaxed'
+                            ? '±22°'
+                            : prefs.sensitivityLevel === 'balanced'
+                            ? '±18°'
+                            : '±12°'}
+                        </span>
+                      </div>
+                      <div className="flex items-center justify-between text-slate-400">
+                        <span>Alert Trigger Delay</span>
+                        <span className="text-slate-200 font-mono">
+                          {prefs.sensitivityLevel === 'relaxed'
+                            ? '5.0 s'
+                            : prefs.sensitivityLevel === 'balanced'
+                            ? '3.0 s'
+                            : '2.0 s'}
+                        </span>
+                      </div>
+                    </div>
                   </div>
                 </div>
               </div>
@@ -642,92 +586,67 @@ export default function PreferencesPage({ onNavigateTab }) {
               {/* 4. Notifications & Sound Alerts Card */}
               <div className={`rounded-3xl p-6 sm:p-7 border ${theme.card} flex flex-col justify-between`}>
                 <div>
-                  <div className="flex items-center justify-between mb-5">
-                    <div className="flex items-center gap-2.5">
-                      <Volume2 className="w-4 h-4 text-[#9764E9]" />
-                      <h2 className="font-semibold text-base sm:text-lg tracking-tight">
-                        Notifications & Sound
-                      </h2>
-                    </div>
-                    <span className="text-[11px] font-mono border rounded-full px-2.5 py-0.5 border-purple-500/30 text-purple-300 bg-purple-500/10">
-                      Alerts
-                    </span>
+                  <div className="flex items-center gap-2.5 mb-5">
+                    <Bell className="w-4 h-4 text-[#9764E9]" />
+                    <h2 className="font-semibold text-base sm:text-lg tracking-tight text-white">
+                      Notifications & Alerts
+                    </h2>
                   </div>
 
-                  <p className={`text-xs ${theme.muted} mb-6`}>
-                    Control your desktop alerts and audio feedback when bad posture is detected.
-                  </p>
-
                   <div className="space-y-4">
-                    {/* Desktop Push Notifications Toggle */}
-                    <div className={`p-4 rounded-2xl border ${theme.innerFeed} flex items-center justify-between gap-4`}>
-                      <div className="flex items-start gap-3">
-                        <div className="w-8 h-8 rounded-xl bg-purple-500/10 border border-purple-500/20 flex items-center justify-center text-[#9764E9] shrink-0 mt-0.5">
-                          <Bell className="w-4 h-4" />
-                        </div>
-                        <div>
-                          <h4 className="text-xs font-semibold text-white">
-                            Desktop Push Notifications
-                          </h4>
-                          <p className={`text-[11px] ${theme.muted} mt-0.5`}>
-                            Receive browser push alerts when bad posture persists.
-                          </p>
-                        </div>
+                    {/* Setting 1: Desktop Push Notifications */}
+                    <div className="flex items-center justify-between gap-4">
+                      <div>
+                        <h3 className="text-sm font-medium text-white">
+                          Desktop Push Notifications
+                        </h3>
+                        <p className="text-xs text-slate-400 mt-0.5">
+                          Receive browser push alerts when poor posture persists.
+                        </p>
                       </div>
 
-                      {/* Custom Toggle Switch */}
                       <button
                         type="button"
+                        role="switch"
+                        aria-checked={prefs.desktopNotifications}
                         onClick={() =>
                           handleUpdate('desktopNotifications', !prefs.desktopNotifications)
                         }
-                        className={`w-12 h-6 rounded-full transition-colors relative cursor-pointer shrink-0 ${
-                          prefs.desktopNotifications
-                            ? 'bg-[#9764E9]'
-                            : 'bg-slate-800 border border-slate-700'
+                        className={`w-11 h-6 rounded-full transition-colors duration-200 ease-in-out relative cursor-pointer shrink-0 ${
+                          prefs.desktopNotifications ? 'bg-[#9764E9]' : 'bg-[#1f2233]'
                         }`}
                       >
                         <span
-                          className={`block w-4 h-4 rounded-full bg-white shadow-sm transform transition-transform ${
-                            prefs.desktopNotifications ? 'translate-x-7' : 'translate-x-1'
+                          className={`inline-block w-4 h-4 transform rounded-full bg-white shadow-sm transition-transform duration-200 ease-in-out mt-1 ml-1 ${
+                            prefs.desktopNotifications ? 'translate-x-5' : 'translate-x-0'
                           }`}
                         />
                       </button>
                     </div>
 
-                    {/* Audio Feedback / Sound Alerts Toggle */}
-                    <div className={`p-4 rounded-2xl border ${theme.innerFeed} flex items-center justify-between gap-4`}>
-                      <div className="flex items-start gap-3">
-                        <div className="w-8 h-8 rounded-xl bg-purple-500/10 border border-purple-500/20 flex items-center justify-center text-[#9764E9] shrink-0 mt-0.5">
-                          {prefs.soundAlerts ? (
-                            <Volume2 className="w-4 h-4" />
-                          ) : (
-                            <VolumeX className="w-4 h-4 text-slate-400" />
-                          )}
-                        </div>
-                        <div>
-                          <h4 className="text-xs font-semibold text-white">
-                            Audio Feedback & Buzzer
-                          </h4>
-                          <p className={`text-[11px] ${theme.muted} mt-0.5`}>
-                            Chime audio alerts and trigger IoT hardware buzzer on danger.
-                          </p>
-                        </div>
+                    {/* Setting 2: Audio Feedback & Buzzer */}
+                    <div className="pt-4 border-t border-[#1f2233] flex items-center justify-between gap-4">
+                      <div>
+                        <h3 className="text-sm font-medium text-white">
+                          Audio Feedback & Buzzer
+                        </h3>
+                        <p className="text-xs text-slate-400 mt-0.5">
+                          Play chime alerts and trigger physical IoT hardware buzzer.
+                        </p>
                       </div>
 
-                      {/* Custom Toggle Switch */}
                       <button
                         type="button"
+                        role="switch"
+                        aria-checked={prefs.soundAlerts}
                         onClick={() => handleUpdate('soundAlerts', !prefs.soundAlerts)}
-                        className={`w-12 h-6 rounded-full transition-colors relative cursor-pointer shrink-0 ${
-                          prefs.soundAlerts
-                            ? 'bg-[#9764E9]'
-                            : 'bg-slate-800 border border-slate-700'
+                        className={`w-11 h-6 rounded-full transition-colors duration-200 ease-in-out relative cursor-pointer shrink-0 ${
+                          prefs.soundAlerts ? 'bg-[#9764E9]' : 'bg-[#1f2233]'
                         }`}
                       >
                         <span
-                          className={`block w-4 h-4 rounded-full bg-white shadow-sm transform transition-transform ${
-                            prefs.soundAlerts ? 'translate-x-7' : 'translate-x-1'
+                          className={`inline-block w-4 h-4 transform rounded-full bg-white shadow-sm transition-transform duration-200 ease-in-out mt-1 ml-1 ${
+                            prefs.soundAlerts ? 'translate-x-5' : 'translate-x-0'
                           }`}
                         />
                       </button>
@@ -742,4 +661,3 @@ export default function PreferencesPage({ onNavigateTab }) {
     </div>
   );
 }
-
