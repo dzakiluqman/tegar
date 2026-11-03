@@ -4,48 +4,63 @@ Sistem pemantauan telemetri ergonomi berbasis IoT industri untuk mendeteksi jara
 
 ---
 
-## 🏛️ Arsitektur Sistem
+## 🏛️ Arsitektur Sistem (Dual-Node Configuration)
 
 ```
-┌─────────────────────────┐
-│   ESP8266 Hardware      │  (NodeMCU + HC-SR04 + MPU-6050 + LED + Buzzer)
-│  Baca Sensor Jarak & MPU│
-└────────────┬────────────┘
-             │ USB Serial 115200 Baud (~16 Hz / 60ms)
-             ▼
-┌─────────────────────────┐
-│   Python Serial Bridge  │  (`bridge.py`)
-│  Zero-Lag Buffer Slicing│  - Buang backlog buffer lama
-└────────────┬────────────┘  - Auto-reconnect & fallback mock mode
-             │ WebSocket Frame (`ws://127.0.0.1:8000/ws/telemetry`)
-             ▼
-┌─────────────────────────┐
-│   FastAPI Backend       │  (`main.py` - Port 8000)
-│   WebSocket Broker      │  - Broadcast instan ke seluruh dashboard klien
-└────────────┬────────────┘
-             │ WebSocket Event Stream
-             ▼
-┌─────────────────────────┐
-│   React Web Dashboard   │  (Vite + React + Tailwind + Chart.js - Port 5173)
-│   Industrial SaaS UI    │  - Kartu KPI, Grafik Realtime, Status Badge, Audio Alert
-└─────────────────────────┘
+┌─────────────────────────────────┐       ┌─────────────────────────────────┐
+│     Node 1: ESP-12E (Punggung)  │       │   Node 2: ESP32-S3-CAM (Meja)   │
+│  - MPU-6050 6-Axis IMU (I2C)    │       │  - HC-SR04 Ultrasonic Sonar    │
+│  - Baca Pitch Kemiringan Tubuh  │       │  - OV2640 / OV3660 AI Vision    │
+│                                 │       │  - Traffic Light LEDs (R/Y/G)   │
+│                                 │       │  - Active Buzzer Alarm          │
+└────────────────┬────────────────┘       └────────────────┬────────────────┘
+                 │ USB Serial 115200 Baud                  │ USB Serial 115200 Baud
+                 └───────────────────┬─────────────────────┘
+                                     ▼
+                     ┌───────────────────────────────┐
+                     │     TEGAR Data Fusion Engine  │
+                     │  - Asynchronous Dual Ingestion│
+                     │  - Timestamp Sync & Alignment │
+                     │  - Strict Zero Simulation     │
+                     └───────────────┬───────────────┘
+                                     │ WebSocket Telemetry Stream
+                                     ▼
+                     ┌───────────────────────────────┐
+                     │    FastAPI Gateway Broker     │
+                     │  - Port 8000 / Dynamic PnP    │
+                     │  - REST APIs & Supabase Sync  │
+                     └───────────────┬───────────────┘
+                                     │ WebSocket Realtime Packet
+                                     ▼
+                     ┌───────────────────────────────┐
+                     │   React Web SaaS Dashboard    │
+                     │  - Port 5173 / Vite + Tailwind│
+                     │  - 6 Modular Cards & Insights │
+                     └───────────────────────────────┘
 ```
 
 ---
 
-## 🔌 Skema Pinout Hardware (NodeMCU ESP8266)
+## 🔌 Skema Pinout Hardware (Dual-MCU System)
 
+### 1. Node 1: ESP-12E (Dipasang di Punggung / Wearable Back Node)
 | Komponen | Pin Sensor / Modul | Pin NodeMCU | GPIO ESP8266 | Fungsi |
 | :--- | :--- | :--- | :--- | :--- |
-| **HC-SR04** | `TRIG` | **D4** | GPIO2 | Trigger pulsa ultrasonik |
-| **HC-SR04** | `ECHO` | **D8** | GPIO15 | Menerima pantulan pulsa |
-| **MPU-6050** | `SDA` | **D2** | GPIO4 | I2C Data (Akselerometer) |
-| **MPU-6050** | `SCL` | **D1** | GPIO5 | I2C Clock (Fast 400kHz) |
-| **LED Merah** | Anoda (+) | **D5** | GPIO14 | Indikator status **BAHAYA** |
-| **LED Kuning**| Anoda (+) | **D6** | GPIO12 | Indikator status **WASPADA** |
-| **LED Hijau** | Anoda (+) | **D7** | GPIO13 | Indikator status **AMAN** |
-| **Buzzer** | Signal / VCC | **D0** | GPIO16 | Alarm audio peringatan |
-| **Power** | `VCC` & `GND` | **3V3/VIN** & **GND** | - | Catu daya sensor |
+| **MPU-6050** | `SDA` | **D2** | **GPIO4** | I2C Data line (Akselerometer/Gyro) |
+| **MPU-6050** | `SCL` | **D1** | **GPIO5** | I2C Clock (Fast Mode 400kHz) |
+| **MPU-6050** | `VCC` & `GND` | **3V3** & **GND** | - | Catu daya sensor (3.3V) |
+
+### 2. Node 2: ESP32-S3-CAM (Dipasang di Meja / Dekat Layar / Desk Gateway)
+| Komponen | Pin Modul / Aktuator | Pin ESP32-S3 | Fungsi |
+| :--- | :--- | :--- | :--- |
+| **HC-SR04** | `TRIG` | **GPIO 41** | Trigger pulsa ultrasonik ToF |
+| **HC-SR04** | `ECHO` | **GPIO 42** | Menerima pantulan pulsa sonar |
+| **Traffic Light** | `RED` (Merah) | **GPIO 1** | Indikator visual status **BAHAYA** |
+| **Traffic Light** | `YEL` (Kuning) | **GPIO 2** | Indikator visual status **WASPADA** |
+| **Traffic Light** | `GRN` (Hijau) | **GPIO 3** | Indikator visual status **AMAN** |
+| **Buzzer Aktif** | `Control Pin (I/O)` | **GPIO 47** | Alarm audio peringatan ergonomi |
+| **Kamera On-Board** | `DVP Pins` | **GPIO 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 15, 16, 17, 18** | OV2640 / OV3660 Visual Pose Tracking (Dedicated Bus) |
+| **Power Supply** | `VCC` & `GND` | **5V / 3V3** & **GND** | Daya sensor sonar & aktuator |
 
 ---
 
@@ -72,44 +87,60 @@ cd ..
 
 ---
 
-## 🚀 Quick Start (Cara Menjalankan Sistem)
+## 🚀 SOP Penggunaan Harian (3 Langkah Cepat)
 
-### Opsi A: 1-Klik Jalankan Semua (Rekomendasi di Windows)
+Untuk menyalakan seluruh ekosistem TEGAR IoT secara instan setiap hari:
+
+### Langkah 1: Colokkan Kedua USB Mikrokontroler
+- Hubungkan **ESP-12E** (Node Punggung) ke port USB laptop/PC.
+- Hubungkan **ESP32-S3-CAM** (Node Meja) ke port USB laptop/PC.
+*(Sistem backend sudah dilengkapi fitur Plug-and-Play (PnP) otomatis yang mendeteksi port COM dan melakukan handshake data secara mandiri tanpa konfigurasi manual).*
+
+### Langkah 2: Jalankan 1-Klik Launcher
 Dobel klik file:
-```
+```cmd
 start_all.bat
 ```
-Skrip ini akan otomatis membuka 3 jendela terminal untuk Backend, Serial Bridge, dan Web Dashboard.
+Skrip otomatis akan:
+1. **Memeriksa & Mengaktifkan Windows Mobile Hotspot** pada band **2.4 GHz** via PowerShell Runtime (`ensure_hotspot_24ghz.ps1`). *(Penting: ESP32-S3 hanya mendukung radio 2.4 GHz)*.
+2. **Menjalankan Backend FastAPI** di port `8000` dengan engine sinkronisasi telemetri dual-node murni (`DUAL_SYNCED`).
+3. **Menjalankan Frontend React (Vite)** di port `5173`.
+4. **Membuka browser otomatis** ke `http://localhost:5173`.
 
-Untuk mematikan seluruh service sekaligus:
-Dobel klik file:
-```
-stop_all.bat
-```
+### Langkah 3: Pantau Telemetri & Kamera di Dashboard
+- Dashboard akan langsung menampilkan status **DUAL SYNCED**, grafik telemetri jarak, kemiringan pitch, dan indikator ergonomi secara real-time.
+- Pada card **ESP32-S3 Video Vision Stream**:
+  - IP stream kamera otomatis terdeteksi (misal `http://192.168.137.xx:81/stream`).
+  - Klik tombol **"Tampilkan Video"** untuk melihat live feed video kamera OV2640 secara langsung.
 
 ---
 
-### Opsi B: Jalankan Manual via Terminal
+## 🛑 Cara Mematikan Sistem
+Dobel klik file:
+```cmd
+stop_all.bat
+```
+Seluruh proses background backend, frontend, dan node process akan dihentikan secara bersih (*graceful shutdown*).
 
+---
 
-#### 1. Colokkan Perangkat Keras
-Hubungkan kabel USB ESP8266 ke port laptop/PC (biasanya terdeteksi sebagai `COM3`).
+## 🛠️ Opsi Jalankan Manual via Terminal (Pengembangan/Debug)
+
+Jika Anda ingin menjalankan komponen secara terpisah untuk keperluan *debugging*:
+
+#### 1. Pastikan Mobile Hotspot 2.4 GHz Aktif
+```powershell
+powershell -ExecutionPolicy Bypass -File .\ensure_hotspot_24ghz.ps1
+```
 
 #### 2. Terminal 1: Jalankan FastAPI Backend
 ```bash
 cd backend
-python -m uvicorn main:app --port 8000
+.\venv\Scripts\python.exe -m uvicorn main:app --host 0.0.0.0 --port 8000
 ```
-> Server backend aktif di: `http://127.0.0.1:8000`
+> Server backend aktif di: `http://127.0.0.1:8000` (otomatis mendeteksi COM3 & COM6).
 
-#### 3. Terminal 2: Jalankan Python Serial Bridge
-```bash
-cd backend
-python -u bridge.py -p COM3
-```
-> *Catatan:* Jika hardware belum dicolok, bridge otomatis menyalakan **Mock Generator** sehingga dashboard tetap bisa dicoba tanpa alat fisik.
-
-#### 4. Terminal 3: Jalankan Web Dashboard
+#### 3. Terminal 2: Jalankan Web Dashboard
 ```bash
 cd frontend
 npm run dev
