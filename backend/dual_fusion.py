@@ -216,48 +216,55 @@ def parse_multi_node_frame(line: str) -> Optional[Dict[str, Any]]:
 # Ergonomic Classification Standards
 # =========================================================================
 
-def compute_ergonomic_status(distance: Optional[float], pitch: Optional[float]) -> str:
+def compute_ergonomic_status(
+    distance: Optional[float],
+    pitch: Optional[float],
+    neck_angle: Optional[float] = None
+) -> str:
     """
-    Computes posture status from fused distance (cm) and pitch angle (degrees).
+    Computes multi-modal ergonomic posture status from:
+      - Sonar Distance (cm, HC-SR04 on desk)
+      - Spine Pitch (degrees, MPU-6050 on wearable belt)
+      - Cervical Neck Angle (degrees, MediaPipe Pose via HTTP camera stream)
+    
     Standards:
-      - AMAN: Distance > 45 cm AND Pitch <= 10.0°
-      - WASPADA: Distance 15-45 cm OR Pitch 10.1°-25.0°
-      - BAHAYA: Distance < 15 cm OR Pitch > 25.0°
+      - BAHAYA: Distance < 15 cm OR Pitch > 25.0° OR Neck Angle > 25.0°
+      - WASPADA: Distance 15-45 cm OR Pitch 10.1°-25.0° OR Neck Angle 12.1°-25.0°
+      - AMAN: Distance > 45 cm AND Pitch <= 10.0° AND (Neck Angle <= 12.0° or None)
       - STANDBY / ERROR: Invalid bounds or missing sensor readings.
     """
-    if distance is None and pitch is None:
+    if distance is None and pitch is None and neck_angle is None:
         return "STANDBY"
 
-    # Single-sensor evaluation fallback
-    if distance is None and pitch is not None:
-        if pitch > 25.0:
-            return "BAHAYA"
-        elif pitch > 10.0:
-            return "WASPADA"
-        elif pitch >= 0:
-            return "AMAN"
-        return "STANDBY"
+    # Check for BAHAYA triggers across all available modalities
+    is_bahaya = False
+    if distance is not None and 0 < distance < 15.0:
+        is_bahaya = True
+    if pitch is not None and pitch > 25.0:
+        is_bahaya = True
+    if neck_angle is not None and neck_angle > 25.0:
+        is_bahaya = True
 
-    if pitch is None and distance is not None:
-        if distance <= 0 or distance > 400:
-            return "STANDBY"
-        if distance < 15.0:
-            return "BAHAYA"
-        elif distance <= 45.0:
-            return "WASPADA"
-        else:
-            return "AMAN"
-
-    # Full dual evaluation
-    if distance <= 0 or distance > 400:
-        return "STANDBY"
-
-    if (distance < 15.0) or (pitch > 25.0):
+    if is_bahaya:
         return "BAHAYA"
-    elif (15.0 <= distance <= 45.0) or (10.0 < pitch <= 25.0):
+
+    # Check for WASPADA triggers across all available modalities
+    is_waspada = False
+    if distance is not None and (15.0 <= distance <= 45.0):
+        is_waspada = True
+    if pitch is not None and (10.0 < pitch <= 25.0):
+        is_waspada = True
+    if neck_angle is not None and (12.0 < neck_angle <= 25.0):
+        is_waspada = True
+
+    if is_waspada:
         return "WASPADA"
-    else:
-        return "AMAN"
+
+    # Check validity for AMAN
+    if distance is not None and (distance <= 0 or distance > 400):
+        return "STANDBY"
+
+    return "AMAN"
 
 # =========================================================================
 # Dual Data Fusion & Time Synchronization Engine
@@ -278,6 +285,9 @@ class DualDataFusionEngine:
         self.esp32s3_data: Optional[Dict[str, Any]] = None
         self.esp32s3_rx_time: float = 0.0
         self.esp32s3_port: Optional[str] = None
+
+        self.vision_data: Optional[Dict[str, Any]] = None
+        self.vision_rx_time: float = 0.0
 
         self.calibration = {
             "baseline_distance": 50.0,
@@ -331,6 +341,11 @@ class DualDataFusionEngine:
             self.esp32s3_rx_time = now
             self.esp32s3_port = port
 
+    def ingest_vision(self, payload: Dict[str, Any]):
+        """Ingests visual posture metrics from MediaPipe Pose pipeline."""
+        self.vision_data = payload
+        self.vision_rx_time = time.time()
+
     def get_fused_snapshot(self) -> Dict[str, Any]:
         """
         Calculates and returns the synchronized fused telemetry frame.
@@ -339,6 +354,12 @@ class DualDataFusionEngine:
         now = time.time()
         esp12e_live = (self.esp12e_data is not None) and ((now - self.esp12e_rx_time) <= self.tolerance_window)
         esp32s3_live = (self.esp32s3_data is not None) and ((now - self.esp32s3_rx_time) <= self.tolerance_window)
+        vision_live = (self.vision_data is not None) and ((now - self.vision_rx_time) <= 2.5)
+
+        neck_angle = self.vision_data.get("neck_angle") if vision_live else None
+        shoulder_slope = self.vision_data.get("shoulder_slope") if vision_live else None
+        person_detected = self.vision_data.get("person_detected") if vision_live else False
+        vision_fps = self.vision_data.get("ai_fps", 0.0) if vision_live else 0.0
 
         now_ms = round(now * 1000, 2)
 
@@ -346,10 +367,10 @@ class DualDataFusionEngine:
             # DUAL HARDWARE FULL SYNC
             raw_dist = self.esp32s3_data.get("distance")
             raw_pitch = self.esp12e_data.get("pitch")
-            ai_fps = self.esp32s3_data.get("ai_fps") or 30.0
+            ai_fps = vision_fps if vision_live and vision_fps > 0 else (self.esp32s3_data.get("ai_fps") or 30.0)
 
             cal_dist, cal_pitch = self.apply_calibration(raw_dist, raw_pitch)
-            status = compute_ergonomic_status(cal_dist, cal_pitch)
+            status = compute_ergonomic_status(cal_dist, cal_pitch, neck_angle=neck_angle)
             skew_ms = round(abs(self.esp12e_rx_time - self.esp32s3_rx_time) * 1000, 1)
 
             cam_ip = self.esp32s3_data.get("cam_ip") if self.esp32s3_data else None
@@ -365,6 +386,9 @@ class DualDataFusionEngine:
                 "pitch": cal_pitch,
                 "raw_distance": raw_dist,
                 "raw_pitch": raw_pitch,
+                "neck_angle": neck_angle,
+                "shoulder_slope": shoulder_slope,
+                "person_detected": person_detected,
                 "ai_fps": ai_fps,
                 "cam_ip": cam_ip,
                 "cam_stream": cam_stream,
@@ -379,6 +403,8 @@ class DualDataFusionEngine:
                     "sync_skew_ms": skew_ms,
                     "esp12e_age_ms": round((now - self.esp12e_rx_time) * 1000, 1),
                     "esp32s3_age_ms": round((now - self.esp32s3_rx_time) * 1000, 1),
+                    "vision_live": vision_live,
+                    "neck_angle": neck_angle
                 }
             }
 
@@ -504,13 +530,21 @@ def classify_port(port_obj) -> str:
             except Exception:
                 pass
 
-    # 1. ESP32-S3 Native USB CDC / JTAG
-    if vid == 0x303A or "ESP32-S3" in desc or "ESP32-S3" in hwid or "JTAG" in desc:
+    # 1. ESP32-S3 Native USB CDC / JTAG or WCH CH343 Bridge (Waveshare / Freenove ESP32-S3-CAM)
+    if (
+        vid == 0x303A or
+        (vid == 0x1A86 and pid == 0x55D3) or
+        "CH343" in desc or
+        "CH343" in hwid or
+        "ESP32-S3" in desc or
+        "ESP32-S3" in hwid or
+        "JTAG" in desc
+    ):
         return "ESP32S3"
 
     # 2. ESP-12E / NodeMCU ESP8266 UART Bridges
     if (
-        vid in [0x1A86, 0x10C4, 0x0403, 0x067B] or
+        (vid in [0x1A86, 0x10C4, 0x0403, 0x067B] and pid != 0x55D3) or
         "CH340" in desc or "CH341" in desc or "CP210" in desc or
         "FTDI" in desc or "FT232" in desc or "NODEMCU" in desc or "ESP8266" in desc
     ):

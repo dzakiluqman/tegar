@@ -171,6 +171,8 @@ void startCameraServer() {
   config.stack_size = 8192;
   config.max_open_sockets = 4;
   config.lru_purge_enable = true;
+  config.send_wait_timeout = 4;
+  config.recv_wait_timeout = 4;
 
   httpd_uri_t stream_uri = {
     .uri       = "/stream",
@@ -222,7 +224,7 @@ bool initCamera() {
   config.frame_size = FRAMESIZE_QVGA; // 320x240 for high framerate & stability
   config.jpeg_quality = 12;
   config.fb_count = 2;
-  config.grab_mode = CAMERA_GRAB_WHEN_EMPTY;
+  config.grab_mode = CAMERA_GRAB_LATEST;
 
   if (psramFound()) {
     config.fb_location = CAMERA_FB_IN_PSRAM;
@@ -242,8 +244,8 @@ bool initCamera() {
 
   sensor_t * s = esp_camera_sensor_get();
   if (s != NULL) {
-    s->set_vflip(s, 0);
-    s->set_hmirror(s, 0);
+    s->set_vflip(s, 1);   // 1 = Flip vertical (fixes upside-down orientation for OV5640!)
+    s->set_hmirror(s, 1); // 1 = Mirror horizontal (natural orientation)
   }
   Serial.println("[ESP32S3] On-board OV2640/OV3660 Camera initialized.");
   return true;
@@ -259,7 +261,7 @@ float readDistanceCM() {
   delayMicroseconds(10);
   digitalWrite(PIN_TRIG, LOW);
 
-  long duration = pulseIn(PIN_ECHO, HIGH, 25000);
+  long duration = pulseIn(PIN_ECHO, HIGH, 12000); // 12ms timeout (~200cm max, prevents CPU starvation)
   if (duration == 0) {
     timeoutCount++;
     return (timeoutCount < 3) ? filteredDistance : 999.0;
@@ -309,22 +311,30 @@ void updateActuators(const String &status) {
   }
 }
 
+static String cmdBuffer = "";
 void processIncomingCommands() {
   while (Serial.available() > 0) {
-    String line = Serial.readStringUntil('\n');
-    line.trim();
-    if (line.startsWith("STATUS:")) {
-      currentStatus = line.substring(7);
-      currentStatus.toUpperCase();
-    } else if (line.startsWith("CMD:")) {
-      int eqIdx = line.indexOf('=');
-      if (eqIdx != -1) {
-        String key = line.substring(4, eqIdx);
-        String val = line.substring(eqIdx + 1);
-        if (key.equalsIgnoreCase("STATUS")) {
-          currentStatus = val;
-          currentStatus.toUpperCase();
+    char c = (char)Serial.read();
+    if (c == '\n' || c == '\r') {
+      cmdBuffer.trim();
+      if (cmdBuffer.startsWith("STATUS:")) {
+        currentStatus = cmdBuffer.substring(7);
+        currentStatus.toUpperCase();
+      } else if (cmdBuffer.startsWith("CMD:")) {
+        int eqIdx = cmdBuffer.indexOf('=');
+        if (eqIdx != -1) {
+          String key = cmdBuffer.substring(4, eqIdx);
+          String val = cmdBuffer.substring(eqIdx + 1);
+          if (key.equalsIgnoreCase("STATUS")) {
+            currentStatus = val;
+            currentStatus.toUpperCase();
+          }
         }
+      }
+      cmdBuffer = "";
+    } else {
+      if (cmdBuffer.length() < 64) {
+        cmdBuffer += c;
       }
     }
   }
@@ -369,9 +379,18 @@ void setup() {
   pinMode(PIN_LED_GRN, OUTPUT);
   pinMode(PIN_BUZZER,  OUTPUT);
 
+  // Power-On Self-Test (POST): Visual & Audio Confirmation
+  digitalWrite(PIN_LED_RED, HIGH);
+  delay(200);
   digitalWrite(PIN_LED_RED, LOW);
+  digitalWrite(PIN_LED_YEL, HIGH);
+  delay(200);
   digitalWrite(PIN_LED_YEL, LOW);
+  digitalWrite(PIN_LED_GRN, HIGH);
+  delay(200);
   digitalWrite(PIN_LED_GRN, LOW);
+  digitalWrite(PIN_BUZZER,  BUZZ_ON);
+  delay(120);
   digitalWrite(PIN_BUZZER,  BUZZ_OFF);
 
   // 1. Dual Wi-Fi Mode: Broadcast SoftAP (TEGAR-CAM) AND connect to Laptop Hotspot
@@ -420,15 +439,28 @@ void loop() {
     // Read distance only at the telemetry rate (prevents CPU starvation from pulseIn)
     float dist = readDistanceCM();
 
+    // Autonomous Local Actuator Logic:
+    // If backend has not sent status or status is STANDBY, calculate status directly from distance!
+    String activeStatus = currentStatus;
+    if (activeStatus == "STANDBY" || activeStatus == "") {
+      if (dist > 0 && dist < 15.0) {
+        activeStatus = "BAHAYA";
+      } else if (dist >= 15.0 && dist <= 45.0) {
+        activeStatus = "WASPADA";
+      } else if (dist > 45.0 && dist < 400.0) {
+        activeStatus = "AMAN";
+      }
+    }
+
     // Update physical LEDs & Buzzer
-    updateActuators(currentStatus);
+    updateActuators(activeStatus);
 
     StaticJsonDocument<260> doc;
     doc["node"]       = "esp32s3";
     doc["role"]       = "desk_gateway";
     doc["distance"]   = serialized(String(dist, 1));
     doc["ai_fps"]     = 30.0;
-    doc["status"]     = currentStatus;
+    doc["status"]     = activeStatus;
     doc["cam_ok"]     = cameraInitialized;
     doc["cam_ip"]     = camIp;
     doc["ap_ip"]      = "192.168.4.1";

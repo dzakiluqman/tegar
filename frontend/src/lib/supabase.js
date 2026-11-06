@@ -440,8 +440,30 @@ if (typeof window !== 'undefined') {
 // =========================================================================
 
 export async function fetchAiAnalyticsSummary(userId, summaryDate = null) {
-  if (!userId || !supabase) return null;
+  if (!userId) return null;
   const targetDate = summaryDate || new Date().toISOString().split('T')[0];
+
+  // 1. First attempt: Query live FastAPI ML Prediction endpoint
+  try {
+    const res = await fetch(`http://127.0.0.1:8000/api/insights/prediction?user_id=${userId}`);
+    if (res.ok) {
+      const predData = await res.json();
+      if (predData && predData.peak_hour) {
+        return {
+          summary_date: targetDate,
+          peak_fatigue_start: predData.peak_fatigue_start || '14:00:00',
+          peak_fatigue_end: predData.peak_fatigue_end || '16:00:00',
+          total_bahaya_count: predData.total_bahaya || 0,
+          average_pitch: predData.average_pitch,
+          recommendation_text: predData.insights?.[0]?.description || '',
+          ml_forecast: predData,
+        };
+      }
+    }
+  } catch {}
+
+  // 2. Fallback: Query Supabase public.ai_analytics_summary directly
+  if (!supabase) return null;
 
   try {
     const { data, error } = await supabase

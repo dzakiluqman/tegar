@@ -689,7 +689,7 @@ export default function TelemetryDashboard({ onNavigateTab }) {
     };
   }, [ensureSessionActive, user?.id]);
 
-  // Periodic Telemetry Batching Interval (Flushes every 1.8s)
+  // Periodic Telemetry Batching Interval (Flushes downsampled batch every 3.0s)
   useEffect(() => {
     const batchInterval = setInterval(() => {
       if (activeSessionIdRef.current && batchBufferRef.current.length > 0) {
@@ -697,7 +697,7 @@ export default function TelemetryDashboard({ onNavigateTab }) {
         batchBufferRef.current = [];
         insertTelemetryLogsBatch(activeSessionIdRef.current, toFlush);
       }
-    }, 1800);
+    }, 3000);
 
     return () => clearInterval(batchInterval);
   }, []);
@@ -881,7 +881,7 @@ export default function TelemetryDashboard({ onNavigateTab }) {
                   <div className="p-2 rounded-xl bg-[#9764E9]/10 border border-[#9764E9]/30 text-purple-300">
                     <p className="font-medium text-[11px]">Real-Time Mode Active</p>
                     <p className="text-[10px] text-slate-400 mt-0.5">
-                      {hardwareMode === 'HARDWARE'
+                      {hardwareMode !== 'STANDBY'
                         ? 'ESP8266 hardware connected. Live data streaming to Supabase.'
                         : 'Standby. Waiting for IoT hardware to connect.'}
                     </p>
@@ -1006,7 +1006,7 @@ export default function TelemetryDashboard({ onNavigateTab }) {
         {/* Main Dashboard Area */}
         <div className="flex-1 w-full grid grid-cols-1 lg:grid-cols-12 gap-6 items-stretch">
           {/* Hardware Connection Banner if in Standby */}
-          {hardwareMode !== 'HARDWARE' && (
+          {hardwareMode === 'STANDBY' && (
             <div className="lg:col-span-12 rounded-2xl bg-[#1a1728]/80 border border-purple-500/30 p-3.5 flex items-center justify-between gap-3 text-xs text-purple-200">
               <div className="flex items-center gap-2.5">
                 <AlertTriangle className="w-4 h-4 text-purple-400 shrink-0" />
@@ -1036,7 +1036,7 @@ export default function TelemetryDashboard({ onNavigateTab }) {
               {/* 1-Click Recalibration Button */}
               <button
                 onClick={handleRecalibrate}
-                disabled={isRecalibrating || hardwareMode !== 'HARDWARE'}
+                disabled={isRecalibrating || hardwareMode === 'STANDBY'}
                 className="rounded-full px-7 py-2.5 bg-gradient-to-r from-[#28293F] to-[#9764E9] text-white text-sm font-medium hover:brightness-110 active:scale-95 transition-all duration-200 shadow-lg shadow-[#9764E9]/30 border border-purple-400/25 flex items-center justify-center gap-2 cursor-pointer shrink-0 disabled:opacity-50 disabled:cursor-not-allowed"
                 title="Sit upright and click to set ideal posture zero-point baseline"
               >
@@ -1171,16 +1171,22 @@ export default function TelemetryDashboard({ onNavigateTab }) {
                     {(espCamActive || customStreamUrl) && !espCamError && (espCamStreamUrl || customStreamUrl || espCamIp) ? (
                       <div className="relative w-full h-full flex items-center justify-center bg-black">
                         <img
-                          src={customStreamUrl || espCamStreamUrl || `http://${espCamIp}:81/stream`}
+                          src={customStreamUrl || 'http://127.0.0.1:8000/api/vision/stream'}
                           alt="ESP32-S3-CAM Live Stream"
                           crossOrigin="anonymous"
                           className="w-full h-full object-cover"
-                          onError={() => setEspCamError(true)}
+                          onError={(e) => {
+                            if (espCamStreamUrl && e.target.src !== espCamStreamUrl) {
+                              e.target.src = espCamStreamUrl;
+                            } else {
+                              setEspCamError(true);
+                            }
+                          }}
                           onLoad={() => { setEspCamError(false); setEspCamActive(true); }}
                         />
                         <div className="absolute top-2 left-2 flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-black/70 backdrop-blur-sm border border-emerald-500/30 text-[10px] font-mono text-emerald-400">
                           <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
-                          <span>OV2640/3660 LIVE</span>
+                          <span>OV5640 AI VISION</span>
                         </div>
                         <button
                           onClick={() => { setEspCamActive(false); setEspCamError(false); setCustomStreamUrl(''); }}

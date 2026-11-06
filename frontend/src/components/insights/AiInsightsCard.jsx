@@ -17,63 +17,91 @@ export default function AiInsightsCard({
     }));
   };
 
-  const hasLogs = aggregations && aggregations.totalCount > 0;
+  const hasLogs = (aggregations && aggregations.totalCount > 0) || (aiSummary?.ml_forecast && aiSummary.ml_forecast.total_records > 0);
 
   // Generate dynamic, real-data AI insights
-  const items = [];
+  let items = [];
 
   if (hasLogs) {
-    // 1. Posture Coaching Insight based on real Pitch
-    const pitchVal = aggregations.avgPitch;
-    if (pitchVal > 15) {
-      items.push({
-        id: 'real-tip-pitch',
-        category: 'Posture Coaching',
-        badgeClass: 'bg-rose-500/20 text-rose-300 border-rose-500/30',
-        icon: Target,
-        iconColor: 'text-rose-400',
-        title: 'Elevate Screen Advisory',
-        description: `Cervical tilt averaged ${pitchVal}° during this period. Elevate your display monitor by ~3 cm to bring line-of-sight back to neutral.`,
-        actionLabel: 'Calibrate',
+    if (aiSummary?.ml_forecast?.insights && aiSummary.ml_forecast.insights.length > 0) {
+      items = aiSummary.ml_forecast.insights.map((ins, i) => {
+        let IconComp = Target;
+        let iconCol = 'text-rose-400';
+        if (ins.category === 'Break Reminder') {
+          IconComp = Clock;
+          iconCol = 'text-amber-400';
+        } else if (ins.category === 'Telemetry Summary') {
+          IconComp = ShieldCheck;
+          iconCol = 'text-emerald-400';
+        } else if (ins.category === 'System Ready') {
+          IconComp = Sparkles;
+          iconCol = 'text-purple-400';
+        }
+
+        return {
+          id: ins.id || `ml-tip-${i}`,
+          category: ins.category,
+          badgeClass: ins.badgeClass || 'bg-[#9764E9]/20 text-purple-300 border-[#9764E9]/30',
+          icon: IconComp,
+          iconColor: iconCol,
+          title: ins.title,
+          description: ins.description,
+          actionLabel: ins.actionLabel || 'Details',
+        };
       });
     } else {
+      // 1. Posture Coaching Insight based on real Pitch
+      const pitchVal = aggregations?.avgPitch || 0.0;
+      if (pitchVal > 15) {
+        items.push({
+          id: 'real-tip-pitch',
+          category: 'Posture Coaching',
+          badgeClass: 'bg-rose-500/20 text-rose-300 border-rose-500/30',
+          icon: Target,
+          iconColor: 'text-rose-400',
+          title: 'Elevate Screen Advisory',
+          description: `Cervical tilt averaged ${pitchVal}° during this period. Elevate your display monitor by ~3 cm to bring line-of-sight back to neutral.`,
+          actionLabel: 'Calibrate',
+        });
+      } else {
+        items.push({
+          id: 'real-tip-pitch-good',
+          category: 'Posture Coaching',
+          badgeClass: 'bg-[#9764E9]/20 text-purple-300 border-[#9764E9]/30',
+          icon: Target,
+          iconColor: 'text-purple-400',
+          title: 'Neutral Spine Alignment',
+          description: `Average pitch held steady at ${pitchVal}°, within the ideal 0°–12° neutral ergonomic range. Keep your shoulders relaxed.`,
+          actionLabel: 'Noted',
+        });
+      }
+
+      // 2. Preemptive Micro-Break based on Peak Fatigue Hour
+      const peakHour = aggregations?.peakHour || '10.00';
+      const bahayaCount = aggregations?.bahayaCount || 0;
       items.push({
-        id: 'real-tip-pitch-good',
-        category: 'Posture Coaching',
-        badgeClass: 'bg-[#9764E9]/20 text-purple-300 border-[#9764E9]/30',
-        icon: Target,
-        iconColor: 'text-purple-400',
-        title: 'Neutral Spine Alignment',
-        description: `Average pitch held steady at ${pitchVal}°, within the ideal 0°–12° neutral ergonomic range. Keep your shoulders relaxed.`,
-        actionLabel: 'Noted',
+        id: 'real-tip-fatigue',
+        category: 'Break Reminder',
+        badgeClass: 'bg-amber-500/20 text-amber-300 border-amber-500/30',
+        icon: Clock,
+        iconColor: 'text-amber-400',
+        title: 'Preemptive Micro-Break',
+        description: `Telemetry shows slouch events concentrate around ${peakHour} WIB (${bahayaCount} critical alerts). A 3-minute stretch beforehand prevents postural drift.`,
+        actionLabel: 'Set Break',
+      });
+
+      // 3. Telemetry & Hardware Summary
+      items.push({
+        id: 'real-tip-compliance',
+        category: 'Telemetry Summary',
+        badgeClass: 'bg-emerald-500/20 text-emerald-300 border-emerald-500/30',
+        icon: ShieldCheck,
+        iconColor: 'text-emerald-400',
+        title: 'Optimal Ergonomic Compliance',
+        description: `Achieved ${aggregations?.complianceRate || 100}% compliance across ${aggregations?.totalCount || 0} telemetry records. Distance sensor average: ${aggregations?.avgDistance || 50} cm.`,
+        actionLabel: 'Details',
       });
     }
-
-    // 2. Preemptive Micro-Break based on Peak Fatigue Hour
-    const peakHour = aggregations.peakHour || '10.00';
-    const bahayaCount = aggregations.bahayaCount || 0;
-    items.push({
-      id: 'real-tip-fatigue',
-      category: 'Break Reminder',
-      badgeClass: 'bg-amber-500/20 text-amber-300 border-amber-500/30',
-      icon: Clock,
-      iconColor: 'text-amber-400',
-      title: 'Preemptive Micro-Break',
-      description: `Telemetry shows slouch events concentrate around ${peakHour} WIB (${bahayaCount} critical alerts). A 3-minute stretch beforehand prevents postural drift.`,
-      actionLabel: 'Set Break',
-    });
-
-    // 3. Telemetry & Hardware Summary
-    items.push({
-      id: 'real-tip-compliance',
-      category: 'Telemetry Summary',
-      badgeClass: 'bg-emerald-500/20 text-emerald-300 border-emerald-500/30',
-      icon: ShieldCheck,
-      iconColor: 'text-emerald-400',
-      title: 'Optimal Ergonomic Compliance',
-      description: `Achieved ${aggregations.complianceRate}% compliance across ${aggregations.totalCount} telemetry records. Distance sensor average: ${aggregations.avgDistance} cm.`,
-      actionLabel: 'Details',
-    });
   } else {
     // Standby guidance when database is empty (no fake data)
     items.push({

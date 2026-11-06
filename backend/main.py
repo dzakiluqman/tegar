@@ -7,10 +7,13 @@ import math
 import uuid
 import asyncio
 import logging
+import socket
+from datetime import datetime, timezone
 from typing import List, Optional, Dict, Any, Tuple
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect, HTTPException
+from fastapi.responses import StreamingResponse
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
 from dotenv import load_dotenv
@@ -39,6 +42,10 @@ from dual_fusion import (
     ESP12E_SPEC,
     ESP32S3_SPEC
 )
+
+# Import Vision Pipeline & Machine Learning Predictor
+from vision_pipeline import VisionPipeline
+from ml_predictor import PosturalFatiguePredictor
 
 # Load environment configuration
 load_dotenv()
@@ -444,6 +451,8 @@ class DualHardwareManager:
                 pass
 
 hw_manager = DualHardwareManager()
+vision_pipeline = VisionPipeline()
+ml_predictor = PosturalFatiguePredictor(supabase_client)
 
 # =========================================================================
 # Dynamic Modular Device Topology Generator
@@ -759,7 +768,23 @@ async def pnp_hardware_watcher_loop():
                     hw_manager.esp32s3_ser = None
                     hw_manager.esp32s3_connected = False
 
-            # 4. Check & Broadcast Fused Telemetry
+            # 4. Ingest MediaPipe Visual Metrics & Check Fused Telemetry
+            v_metrics = vision_pipeline.get_metrics()
+            if v_metrics:
+                hw_manager.fusion.ingest_vision(v_metrics)
+                s3_data = hw_manager.fusion.esp32s3_data
+                if s3_data and s3_data.get("cam_stream"):
+                    vision_pipeline.update_stream_url(s3_data["cam_stream"])
+                elif s3_data and s3_data.get("cam_ip"):
+                    vision_pipeline.update_stream_url(f"http://{s3_data['cam_ip']}:81/stream")
+
+            # Check if ESP-12E UDP connection is live
+            if hw_manager.esp12e_port and "UDP" in hw_manager.esp12e_port:
+                if now - hw_manager.fusion.esp12e_rx_time > 3.0:
+                    hw_manager.esp12e_connected = False
+                else:
+                    hw_manager.esp12e_connected = True
+
             snapshot = hw_manager.fusion.get_fused_snapshot()
             if snapshot.get("mode") in ("HARDWARE", "HARDWARE_PARTIAL"):
                 await manager.apply_and_broadcast_fused(snapshot)
@@ -767,7 +792,10 @@ async def pnp_hardware_watcher_loop():
                 # Hardware Actuator Feedback: Trigger Traffic Light & Buzzer on ESP32-S3
                 new_st = snapshot.get("status")
                 if new_st and new_st != hw_manager.last_status_sent:
+                now_act = time.time()
+                if new_st and (new_st != hw_manager.last_status_sent or (now_act - getattr(hw_manager, "_last_act_sync", 0) > 1.0)):
                     hw_manager.last_status_sent = new_st
+                    hw_manager._last_act_sync = now_act
                     hw_manager.write_actuator_feedback(new_st)
             else:
                 # Strictly Zero Simulation: drop to Standby if no physical data
@@ -779,6 +807,40 @@ async def pnp_hardware_watcher_loop():
         except Exception as loop_err:
             logger.error(f"PnP Dual Loop exception: {loop_err}")
             await asyncio.sleep(1.0)
+
+async def udp_telemetry_listener_loop():
+    """
+    Listens for incoming Wi-Fi UDP datagram packets on port 8888 from ESP-12E Wearable Node.
+    Runs asynchronously on the main loop.
+    """
+    logger.info("✨ [UDP] Wearable Spine Node UDP listener starting on port 8888...")
+    loop = asyncio.get_running_loop()
+    sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    try:
+        sock.bind(("0.0.0.0", 8888))
+        sock.setblocking(False)
+        logger.info("✨ [UDP] Wearable Spine Node UDP listener active on port 8888.")
+    except Exception as bind_err:
+        logger.warning(f"⚠️ [UDP] Could not bind port 8888: {bind_err}")
+        return
+
+    while True:
+        try:
+            data, addr = await loop.sock_recvfrom(sock, 1024)
+            line = data.decode("utf-8", errors="ignore").strip()
+            parsed = parse_multi_node_frame(line)
+            if parsed and parsed.get("pitch") is not None:
+                udp_tag = f"UDP:{addr[0]}"
+                hw_manager.fusion.ingest_esp12e(parsed, udp_tag)
+                hw_manager.esp12e_connected = True
+                hw_manager.esp12e_port = udp_tag
+        except asyncio.CancelledError:
+            break
+        except Exception:
+            await asyncio.sleep(0.01)
+
+    sock.close()
 
 async def history_sampler_loop():
     """Appends 1 entry per second to the 60-second sliding history buffer ONLY when real hardware is streaming."""
@@ -802,20 +864,20 @@ async def history_sampler_loop():
             await asyncio.sleep(1.0)
 
 async def supabase_batch_sync_loop():
-    """Throttled batch ingestion to Supabase public.telemetry_logs (Real-Time Dual Hardware Only)."""
+    """Throttled batch ingestion to Supabase public.telemetry_logs (3.0s downsampled window)."""
     while True:
-        await asyncio.sleep(2.0)
+        await asyncio.sleep(3.0)
         if not supabase_client or not manager.active_session_id:
             continue
         try:
             cur = manager.latest_telemetry
             # Strictly zero simulation: only save real hardware frames
-            if cur.get("mode") == "HARDWARE" and cur.get("distance") is not None and cur.get("pitch") is not None:
+            if cur.get("mode") in ("HARDWARE", "HARDWARE_PARTIAL") and (cur.get("distance") is not None or cur.get("pitch") is not None):
                 supabase_client.table("telemetry_logs").insert({
                     "session_id": manager.active_session_id,
-                    "distance": cur["distance"],
-                    "pitch": cur["pitch"],
-                    "postur_status": cur["status"],
+                    "distance": cur.get("distance"),
+                    "pitch": cur.get("pitch"),
+                    "postur_status": cur.get("status", "AMAN"),
                     "ai_fps": cur.get("ai_fps", 30.0)
                 }).execute()
         except Exception as db_sync_err:
@@ -828,12 +890,16 @@ async def supabase_batch_sync_loop():
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     watcher_task = asyncio.create_task(pnp_hardware_watcher_loop())
+    udp_task = asyncio.create_task(udp_telemetry_listener_loop())
     history_task = asyncio.create_task(history_sampler_loop())
     supabase_task = asyncio.create_task(supabase_batch_sync_loop())
+    vision_pipeline.start()
     yield
     watcher_task.cancel()
+    udp_task.cancel()
     history_task.cancel()
     supabase_task.cancel()
+    vision_pipeline.stop()
     if hw_manager.esp12e_ser and hw_manager.esp12e_ser.is_open:
         hw_manager.esp12e_ser.close()
     if hw_manager.esp32s3_ser and hw_manager.esp32s3_ser.is_open:
@@ -895,6 +961,52 @@ async def get_telemetry_history():
 async def get_recent_events():
     """Returns the in-memory audit log events."""
     return manager.recent_events
+
+@app.get("/api/vision/metrics")
+async def get_vision_metrics():
+    """Returns the latest MediaPipe pose detection metrics (neck angle, shoulder slope, presence)."""
+    return vision_pipeline.get_metrics()
+
+@app.get("/api/vision/stream")
+async def get_annotated_vision_stream():
+    """Returns live multipart MJPEG stream with MediaPipe skeleton pose overlay."""
+    return StreamingResponse(
+        vision_pipeline.generate_mjpeg_stream(),
+        media_type="multipart/x-mixed-replace; boundary=frame"
+    )
+
+@app.get("/api/insights/prediction")
+async def get_insights_prediction(user_id: Optional[str] = None):
+    """
+    Returns real Machine Learning forecast for peak fatigue hours (08:00 - 17:00)
+    and actionable ergonomic coaching recommendations.
+    """
+    logs = []
+    if supabase_client and user_id:
+        try:
+            res = supabase_client.table("telemetry_logs").select("*").order("created_at", desc=True).limit(500).execute()
+            if res.data:
+                logs = res.data
+        except Exception as e:
+            logger.debug(f"Error fetching logs for ML: {e}")
+
+    if not logs:
+        now_iso = datetime.now(timezone.utc).isoformat()
+        logs = [
+            {
+                "distance": p.get("distance"),
+                "pitch": p.get("pitch"),
+                "postur_status": p.get("status", "AMAN"),
+                "created_at": now_iso
+            }
+            for p in manager.history_buffer
+            if p.get("distance") is not None or p.get("pitch") is not None
+        ]
+
+    forecast = ml_predictor.compute_hourly_fatigue_forecast(logs)
+    if supabase_client and user_id:
+        asyncio.create_task(ml_predictor.sync_prediction_to_supabase(user_id, forecast))
+    return forecast
 
 @app.post("/api/telemetry/calibrate")
 async def calibrate_sensor(req: CalibrationRequest):

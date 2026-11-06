@@ -15,8 +15,9 @@ export default function PeakFatigueCard({
 }) {
   const [selectedIndex, setSelectedIndex] = useState(5);
 
-  // Construct dynamic dataset purely from real database aggregations
-  const dataset = STANDARD_HOURS.map((h) => {
+  // Construct dynamic dataset purely from real database aggregations or live ML predictor
+  const mlSlots = aiSummary?.ml_forecast?.dataset;
+  const dataset = STANDARD_HOURS.map((h, idx) => {
     const bucket = aggregations?.hourlyBuckets?.[h];
     if (bucket && bucket.count > 0) {
       const avgDist =
@@ -55,6 +56,10 @@ export default function PeakFatigueCard({
       };
     }
 
+    if (mlSlots && mlSlots[idx] && mlSlots[idx].hasData) {
+      return mlSlots[idx];
+    }
+
     // Default standby for hours without real logged data
     return {
       hour: h,
@@ -76,7 +81,7 @@ export default function PeakFatigueCard({
     }
   }, [dataset.length, selectedIndex]);
 
-  const hasAnyLogs = aggregations && aggregations.totalCount > 0;
+  const hasAnyLogs = (aggregations && aggregations.totalCount > 0) || (aiSummary?.ml_forecast && aiSummary.ml_forecast.total_records > 0);
 
   return (
     <div
