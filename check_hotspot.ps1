@@ -14,6 +14,7 @@ if ($profile) {
     Write-Host "TetheringOperationalState: $($manager.TetheringOperationalState)"
     $config = $manager.GetCurrentAccessPointConfiguration()
     Write-Host "SSID: $($config.Ssid)"
+    Write-Host "Passphrase: $($config.Passphrase)"
     Write-Host "Band: $($config.Band)"
 }
 

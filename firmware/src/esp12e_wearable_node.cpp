@@ -1,6 +1,6 @@
 /**
  * ============================================================================
- * TEGAR IoT - Node 1: ESP-12E Wearable Spine Tracker (Wireless Wi-Fi UDP + Serial)
+ * TEGAR IoT - Node 1: ESP-12E Wearable Spine Tracker (Wireless ESP-NOW + UDP + Serial)
  * ============================================================================
  * Hardware: NodeMCU ESP8266 / ESP-12E
  * Placement: Wearable Belt / Spine Harness
@@ -12,26 +12,42 @@
  *   - MPU-6050 SCL  -> GPIO 5 (NodeMCU D1)
  *   - MPU-6050 VCC  -> 3.3V
  *   - MPU-6050 GND  -> GND
- *   - Onboard LED   -> GPIO 2 (NodeMCU D4, Active-LOW)
+ *   - Fan Merah (+) -> PIN VIN (5V direct from Powerbank/USB rail)
+ *   - Fan Hitam (-) -> PIN G (GND) -> Constant active cooler (bypasses 3.3V LDO)
+ *   - Onboard LED   -> GPIO 2 (NodeMCU D4, Active-LOW heartbeat)
  *
  * Communication:
- *   - Primary: Wi-Fi 2.4 GHz UDP Datagram to Laptop Gateway (192.168.137.1:8888)
- *   - Secondary/Fallback: USB Serial CDC @ 115200 Baud (~20 Hz / 50ms)
+ *   - Primary: ESP-NOW 2.4 GHz Peer-to-Peer Packet Broadcast to ESP32-S3 (Zero-Setup PnP, <2ms)
+ *   - Secondary: Wi-Fi UDP Datagram to Laptop Gateway (192.168.137.1:8888)
+ *   - Tertiary: USB Serial CDC @ 115200 Baud (~20 Hz / 50ms)
  * ============================================================================
  */
 
 #include <Arduino.h>
 #include <ESP8266WiFi.h>
+#include <espnow.h>
 #include <WiFiUdp.h>
 #include <Wire.h>
 #include <ArduinoJson.h>
 
 // ============================================================================
-// Wi-Fi & UDP Configuration (Connects to Laptop Hotspot)
+// ESP-NOW Peer-to-Peer Binary Telemetry Struct
 // ============================================================================
-const char* WIFI_SSID = "DESKTOP-HFO5QOR 3636";
-const char* WIFI_PASS = "33907Wz{";
+typedef struct __attribute__((packed)) {
+  float pitch;
+  float roll;
+  uint32_t ts;
+} EspNowSpinePacket;
 
+EspNowSpinePacket spinePacket;
+uint8_t broadcastMac[] = {0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF};
+bool espNowInitialized = false;
+
+// ============================================================================
+// Wi-Fi & UDP Configuration (Optional Fallback)
+// ============================================================================
+const char* WIFI_SSID = "DESKTOP-RNLHTQJ 1120";
+const char* WIFI_PASS = "5Y3:m449";
 const char* LAPTOP_GATEWAY_IP = "192.168.137.1";
 const uint16_t UDP_PORT = 8888;
 
@@ -88,9 +104,25 @@ void readMPU(float &outPitch, float &outRoll) {
   }
 }
 
+void initEspNow() {
+  WiFi.mode(WIFI_STA);
+  WiFi.disconnect();
+  wifi_set_channel(1); // Lock hardware radio to 2.4 GHz Channel 1
+
+  if (esp_now_init() == 0) {
+    espNowInitialized = true;
+    esp_now_set_self_role(ESP_NOW_ROLE_CONTROLLER);
+    esp_now_add_peer(broadcastMac, ESP_NOW_ROLE_SLAVE, 1, NULL, 0);
+    Serial.println("[ESP12E] ESP-NOW Radio initialized on Channel 1 (Peer-to-Peer Active).");
+  } else {
+    Serial.println("[ESP12E-ERR] ESP-NOW initialization failed!");
+  }
+}
+
 void maintainWiFi() {
+  static unsigned long lastReconnect = 0;
   unsigned long now = millis();
-  if (now - lastWifiCheck >= 2000) {
+  if (now - lastWifiCheck >= 2500) {
     lastWifiCheck = now;
     if (WiFi.status() == WL_CONNECTED) {
       if (!wifiConnected) {
@@ -101,9 +133,16 @@ void maintainWiFi() {
     } else {
       if (wifiConnected) {
         wifiConnected = false;
-        Serial.println("\n[ESP12E] Wi-Fi disconnected. Reconnecting...");
-        WiFi.reconnect();
+        Serial.println("[ESP12E] WiFi disconnected from Hotspot.");
       }
+      if (now - lastReconnect >= 4000) {
+        lastReconnect = now;
+        Serial.printf("[ESP12E] Auto-reconnecting WiFi to '%s'...\n", WIFI_SSID);
+        WiFi.disconnect();
+        WiFi.begin(WIFI_SSID, WIFI_PASS);
+      }
+      // Re-anchor to Channel 1 so ESP-NOW broadcasts are never lost during background scanning
+      wifi_set_channel(1);
     }
   }
 }
@@ -116,6 +155,8 @@ void setup() {
   delay(200);
   Serial.println("\n========================================================");
   Serial.println("  TEGAR IoT - Node 1: ESP-12E Wearable Spine Tracker");
+  Serial.println("  Hardware: MPU-6050 (D2/D1) | Fan: Hardwired VIN & G");
+  Serial.println("  Wireless: ESP-NOW Peer-to-Peer + UDP Broadcast");
   Serial.println("========================================================");
 
   // Fast I2C Bus: SDA=GPIO4 (D2), SCL=GPIO5 (D1) at 400kHz
@@ -129,26 +170,22 @@ void setup() {
     Serial.println("[ESP12E-WARN] MPU-6050 not detected at 0x68. Verify wiring!");
   }
 
-  // Connect to Windows Mobile Hotspot
-  Serial.printf("[ESP12E] Connecting to 2.4 GHz Hotspot '%s'...\n", WIFI_SSID);
-  WiFi.mode(WIFI_STA);
-  WiFi.setAutoReconnect(true);
-  WiFi.persistent(false);
-  // Keep radio alive to avoid aggressive powerbank auto-shutoff
-  WiFi.setSleepMode(WIFI_NONE_SLEEP);
-  WiFi.begin(WIFI_SSID, WIFI_PASS);
+  // 1. Initialize ESP-NOW (Primary Zero-Setup Radio)
+  initEspNow();
 
-  udp.begin(UDP_PORT);
+  // 2. Also start Wi-Fi Station in background if hotspot is configured
+  WiFi.begin(WIFI_SSID, WIFI_PASS);
+  WiFi.setAutoReconnect(true);
 }
 
 void loop() {
   unsigned long now = millis();
 
-  // 1. Maintain Wi-Fi connection
-  maintainWiFi();
-
-  // 2. Read MPU sensor
+  // 1. Read MPU sensor
   readMPU(pitchAngle, rollAngle);
+
+  // 2. Maintain background Wi-Fi for UDP fallback
+  maintainWiFi();
 
   // 3. Periodic Telemetry Stream (20 Hz / 50ms)
   if (now - lastStreamMillis >= STREAM_INTERVAL_MS) {
@@ -161,34 +198,39 @@ void loop() {
       localStatus = "WASPADA";
     }
 
-    // Build JSON Payload
-    StaticJsonDocument<192> doc;
+    // A. Broadcast via ESP-NOW to ESP32-S3 (Primary Zero-Latency Link)
+    if (espNowInitialized) {
+      spinePacket.pitch = pitchAngle;
+      spinePacket.roll = rollAngle;
+      spinePacket.ts = now;
+      esp_now_send(broadcastMac, (uint8_t *)&spinePacket, sizeof(spinePacket));
+    }
+
+    // B. Build JSON Payload for Serial CDC & UDP Fallback
+    StaticJsonDocument<200> doc;
     doc["node"]     = "esp12e";
     doc["role"]     = "wearable_spine";
     doc["pitch"]    = serialized(String(pitchAngle, 1));
     doc["roll"]     = serialized(String(rollAngle, 1));
     doc["status"]   = localStatus;
-    doc["wifi"]     = wifiConnected ? "CONNECTED" : "CONNECTING";
-    doc["ip"]       = wifiConnected ? WiFi.localIP().toString() : "";
+    doc["esp_now"]  = espNowInitialized ? "ACTIVE" : "STANDBY";
+    doc["wifi"]     = wifiConnected ? "CONNECTED" : "STANDBY";
     doc["ts"]       = now;
 
-    // A. Send UDP Datagram to Laptop Server (Wireless Primary)
+    // C. Send UDP Datagram (if Wi-Fi happens to be connected)
     if (wifiConnected) {
-      char udpBuf[192];
+      char udpBuf[200];
       size_t len = serializeJson(doc, udpBuf);
       udp.beginPacket(LAPTOP_GATEWAY_IP, UDP_PORT);
       udp.write((const uint8_t*)udpBuf, len);
       udp.endPacket();
-
-      // Brief heartbeat blink on onboard LED
-      digitalWrite(PIN_LED, (now % 500 < 50) ? LOW : HIGH);
-    } else {
-      digitalWrite(PIN_LED, HIGH);
     }
 
-    // B. Send JSON via USB Serial (Fallback / Charging mode)
+    // D. Send JSON via USB Serial CDC (Fallback / Debug mode)
     serializeJson(doc, Serial);
     Serial.println();
+
+    // Heartbeat LED flash
+    digitalWrite(PIN_LED, (now % 600 < 60) ? LOW : HIGH);
   }
 }
-

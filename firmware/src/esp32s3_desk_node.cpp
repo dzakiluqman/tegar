@@ -23,15 +23,47 @@
 
 #include <Arduino.h>
 #include <WiFi.h>
+#include <esp_now.h>
 #include "esp_camera.h"
 #include "esp_http_server.h"
 #include <ArduinoJson.h>
+#include "soc/soc.h"
+#include "soc/rtc_cntl_reg.h"
+
+// ============================================================================
+// ESP-NOW Wearable Node Ingestion Struct & State
+// ============================================================================
+typedef struct __attribute__((packed)) {
+  float pitch;
+  float roll;
+  uint32_t ts;
+} EspNowSpinePacket;
+
+volatile float remotePitch = 0.0;
+volatile float remoteRoll = 0.0;
+volatile unsigned long lastEsp12eRx = 0;
+volatile bool esp12eOnline = false;
+
+#if defined(ESP_ARDUINO_VERSION_MAJOR) && (ESP_ARDUINO_VERSION_MAJOR >= 3)
+void onEspNowRecv(const esp_now_recv_info_t *recv_info, const uint8_t *incomingData, int len) {
+#else
+void onEspNowRecv(const uint8_t *mac, const uint8_t *incomingData, int len) {
+#endif
+  if (len == sizeof(EspNowSpinePacket)) {
+    EspNowSpinePacket pkt;
+    memcpy(&pkt, incomingData, sizeof(pkt));
+    remotePitch = pkt.pitch;
+    remoteRoll = pkt.roll;
+    lastEsp12eRx = millis();
+    esp12eOnline = true;
+  }
+}
 
 // ============================================================================
 // Wi-Fi Configuration
 // ============================================================================
-const char* WIFI_SSID = "DESKTOP-HFO5QOR 3636";
-const char* WIFI_PASS = "33907Wz{";
+const char* WIFI_SSID = "DESKTOP-RNLHTQJ 1120";
+const char* WIFI_PASS = "5Y3:m449";
 
 const char* AP_SSID = "TEGAR-CAM";
 const char* AP_PASS = "tegar12345";
@@ -138,7 +170,7 @@ static esp_err_t stream_handler(httpd_req_t *req) {
       Serial.printf("[ESP32S3] stream: client disconnected (res=%d)\n", res);
       break;
     }
-    vTaskDelay(pdMS_TO_TICKS(15));
+    vTaskDelay(pdMS_TO_TICKS(1));
   }
   return res;
 }
@@ -219,7 +251,7 @@ bool initCamera() {
   config.pin_sccb_scl = SIOC_GPIO_NUM;
   config.pin_pwdn = PWDN_GPIO_NUM;
   config.pin_reset = RESET_GPIO_NUM;
-  config.xclk_freq_hz = 10000000;
+  config.xclk_freq_hz = 20000000;
   config.pixel_format = PIXFORMAT_JPEG;
   config.frame_size = FRAMESIZE_QVGA; // 320x240 for high framerate & stability
   config.jpeg_quality = 12;
@@ -262,16 +294,21 @@ float readDistanceCM() {
   digitalWrite(PIN_TRIG, LOW);
 
   long duration = pulseIn(PIN_ECHO, HIGH, 12000); // 12ms timeout (~200cm max, prevents CPU starvation)
-  if (duration == 0) {
+  if (duration <= 0) {
     timeoutCount++;
-    return (timeoutCount < 3) ? filteredDistance : 999.0;
+    return (timeoutCount < 2) ? filteredDistance : 999.0;
   }
 
   timeoutCount = 0;
   float d = duration * 0.0343 / 2.0;
 
-  if (d > 0 && d < 400.0) {
-    filteredDistance = (filteredDistance * 0.65) + (d * 0.35);
+  if (d >= 2.0 && d <= 250.0) {
+    // Instant snap for rapid movements to eliminate all lag
+    if (abs(d - filteredDistance) > 8.0) {
+      filteredDistance = d;
+    } else {
+      filteredDistance = (filteredDistance * 0.7) + (d * 0.3);
+    }
   }
   return filteredDistance;
 }
@@ -312,6 +349,24 @@ void updateActuators(const String &status) {
 }
 
 static String cmdBuffer = "";
+
+void runActuatorDiagnostic() {
+  Serial.println("[ESP32S3] *** DIAGNOSTIC: Testing Actuators ***");
+  digitalWrite(PIN_LED_RED, HIGH);
+  delay(150);
+  digitalWrite(PIN_LED_RED, LOW);
+  digitalWrite(PIN_LED_YEL, HIGH);
+  delay(150);
+  digitalWrite(PIN_LED_YEL, LOW);
+  digitalWrite(PIN_LED_GRN, HIGH);
+  delay(150);
+  digitalWrite(PIN_LED_GRN, LOW);
+  digitalWrite(PIN_BUZZER, BUZZ_ON);
+  delay(100);
+  digitalWrite(PIN_BUZZER, BUZZ_OFF);
+  Serial.println("[ESP32S3] *** DIAGNOSTIC: Actuator Test Completed ***");
+}
+
 void processIncomingCommands() {
   while (Serial.available() > 0) {
     char c = (char)Serial.read();
@@ -320,6 +375,8 @@ void processIncomingCommands() {
       if (cmdBuffer.startsWith("STATUS:")) {
         currentStatus = cmdBuffer.substring(7);
         currentStatus.toUpperCase();
+      } else if (cmdBuffer.equalsIgnoreCase("CMD:TEST_ACTUATORS") || cmdBuffer.equalsIgnoreCase("CMD:TEST")) {
+        runActuatorDiagnostic();
       } else if (cmdBuffer.startsWith("CMD:")) {
         int eqIdx = cmdBuffer.indexOf('=');
         if (eqIdx != -1) {
@@ -328,6 +385,8 @@ void processIncomingCommands() {
           if (key.equalsIgnoreCase("STATUS")) {
             currentStatus = val;
             currentStatus.toUpperCase();
+          } else if (key.equalsIgnoreCase("BUZZER")) {
+            digitalWrite(PIN_BUZZER, val.equalsIgnoreCase("ON") ? BUZZ_ON : BUZZ_OFF);
           }
         }
       }
@@ -342,9 +401,10 @@ void processIncomingCommands() {
 
 void maintainWiFi() {
   static unsigned long lastWifiCheck = 0;
+  static unsigned long lastReconnectAttempt = 0;
   unsigned long now = millis();
 
-  if (now - lastWifiCheck >= 2500) {
+  if (now - lastWifiCheck >= 2000) {
     lastWifiCheck = now;
     if (WiFi.status() == WL_CONNECTED) {
       if (!wifiConnected) {
@@ -358,6 +418,13 @@ void maintainWiFi() {
         camIp = "";
         Serial.println("[ESP32S3] WiFi disconnected from Hotspot.");
       }
+      // Auto-reconnect every 5 seconds until connected!
+      if (now - lastReconnectAttempt >= 5000) {
+        lastReconnectAttempt = now;
+        Serial.printf("[ESP32S3] Auto-reconnecting WiFi to '%s'...\n", WIFI_SSID);
+        WiFi.disconnect();
+        WiFi.begin(WIFI_SSID, WIFI_PASS);
+      }
     }
   }
 }
@@ -366,14 +433,17 @@ void maintainWiFi() {
 // Setup & Main Loop
 // ============================================================================
 void setup() {
+  // 1. Immediately disable hardware Brownout Detector
+  WRITE_PERI_REG(RTC_CNTL_BROWN_OUT_REG, 0);
+
   Serial.begin(115200);
   delay(300);
 
-  // HC-SR04 Pins
+  // HC-SR04 Ultrasonic Sensor Pins
   pinMode(PIN_TRIG, OUTPUT);
   pinMode(PIN_ECHO, INPUT);
 
-  // Actuator Pins (Relocated to GPIO 1, 2, 3, 47)
+  // Actuator Pins (Tri-Color LEDs: GPIO 1, 2, 3 | Active Buzzer: GPIO 47)
   pinMode(PIN_LED_RED, OUTPUT);
   pinMode(PIN_LED_YEL, OUTPUT);
   pinMode(PIN_LED_GRN, OUTPUT);
@@ -381,27 +451,47 @@ void setup() {
 
   // Power-On Self-Test (POST): Visual & Audio Confirmation
   digitalWrite(PIN_LED_RED, HIGH);
-  delay(200);
+  delay(120);
   digitalWrite(PIN_LED_RED, LOW);
   digitalWrite(PIN_LED_YEL, HIGH);
-  delay(200);
+  delay(120);
   digitalWrite(PIN_LED_YEL, LOW);
   digitalWrite(PIN_LED_GRN, HIGH);
-  delay(200);
+  delay(120);
   digitalWrite(PIN_LED_GRN, LOW);
   digitalWrite(PIN_BUZZER,  BUZZ_ON);
-  delay(120);
+  delay(80);
   digitalWrite(PIN_BUZZER,  BUZZ_OFF);
 
-  // 1. Dual Wi-Fi Mode: Broadcast SoftAP (TEGAR-CAM) AND connect to Laptop Hotspot
-  // MUST initialize WiFi stack before starting HTTP server!
+  // 2. Wi-Fi Configuration with Inrush Current Limiting
   Serial.printf("[ESP32S3] Starting SoftAP '%s' and connecting to '%s'...\n", AP_SSID, WIFI_SSID);
   WiFi.persistent(false);
   WiFi.mode(WIFI_AP_STA);
+
+  // Crucial: Set TX power immediately AFTER Wi-Fi mode initialization to 11 dBm (cuts peak current from 450mA to ~160mA)
+  WiFi.setTxPower(WIFI_POWER_11dBm);
+  // Re-assert BOD disable in case Wi-Fi HAL driver re-enabled it
+  WRITE_PERI_REG(RTC_CNTL_BROWN_OUT_REG, 0);
+
+  delay(150);
   bool apStarted = WiFi.softAP(AP_SSID, AP_PASS, 1, 0, 4);
   Serial.printf("[ESP32S3] SoftAP started: %s, AP IP: %s\n", apStarted ? "YES" : "NO", WiFi.softAPIP().toString().c_str());
+
+  delay(150);
   WiFi.begin(WIFI_SSID, WIFI_PASS);
   WiFi.setAutoReconnect(true);
+
+  // Initialize ESP-NOW Receiver for Wearable Node (ESP-12E)
+  if (esp_now_init() == ESP_OK) {
+    #if defined(ESP_ARDUINO_VERSION_MAJOR) && (ESP_ARDUINO_VERSION_MAJOR >= 3)
+    esp_now_register_recv_cb(onEspNowRecv);
+    #else
+    esp_now_register_recv_cb(esp_now_recv_cb_t(onEspNowRecv));
+    #endif
+    Serial.println("[ESP32S3] ESP-NOW Radio listening for ESP-12E Wearable Spine Node.");
+  } else {
+    Serial.println("[ESP32S3-ERR] ESP-NOW initialization failed!");
+  }
 
   // 2. Camera hardware
   Serial.println("[ESP32S3] Initializing Camera Hardware...");
@@ -438,16 +528,18 @@ void loop() {
 
     // Read distance only at the telemetry rate (prevents CPU starvation from pulseIn)
     float dist = readDistanceCM();
+    bool esp12eLive = (now - lastEsp12eRx < 3000) && (lastEsp12eRx > 0);
+    float chipTemp = temperatureRead();
 
     // Autonomous Local Actuator Logic:
-    // If backend has not sent status or status is STANDBY, calculate status directly from distance!
+    // If backend has not sent status or status is STANDBY, calculate status directly from distance & remote pitch!
     String activeStatus = currentStatus;
     if (activeStatus == "STANDBY" || activeStatus == "") {
-      if (dist > 0 && dist < 15.0) {
+      if ((dist > 0 && dist < 15.0) || (esp12eLive && remotePitch > 25.0)) {
         activeStatus = "BAHAYA";
-      } else if (dist >= 15.0 && dist <= 45.0) {
+      } else if ((dist >= 15.0 && dist <= 45.0) || (esp12eLive && remotePitch > 10.0)) {
         activeStatus = "WASPADA";
-      } else if (dist > 45.0 && dist < 400.0) {
+      } else if (dist > 45.0 || dist == 999.0) {
         activeStatus = "AMAN";
       }
     }
@@ -455,18 +547,24 @@ void loop() {
     // Update physical LEDs & Buzzer
     updateActuators(activeStatus);
 
-    StaticJsonDocument<260> doc;
-    doc["node"]       = "esp32s3";
-    doc["role"]       = "desk_gateway";
-    doc["distance"]   = serialized(String(dist, 1));
-    doc["ai_fps"]     = 30.0;
-    doc["status"]     = activeStatus;
-    doc["cam_ok"]     = cameraInitialized;
-    doc["cam_ip"]     = camIp;
-    doc["ap_ip"]      = "192.168.4.1";
-    doc["cam_stream"] = wifiConnected ? ("http://" + camIp + ":81/stream") : "http://192.168.4.1:81/stream";
-    doc["wifi"]       = wifiConnected ? "CONNECTED" : "CONNECTING";
-    doc["ts"]         = now;
+    StaticJsonDocument<340> doc;
+    doc["node"]          = "esp32s3";
+    doc["role"]          = "desk_gateway";
+    doc["distance"]      = serialized(String(dist, 1));
+    if (esp12eLive) {
+      doc["pitch"]       = serialized(String(remotePitch, 1));
+      doc["roll"]        = serialized(String(remoteRoll, 1));
+    }
+    doc["esp12e_online"] = esp12eLive;
+    doc["status"]        = activeStatus;
+    doc["soc_temp"]      = serialized(String(chipTemp, 1));
+    doc["ai_fps"]        = 30.0;
+    doc["cam_ok"]        = cameraInitialized;
+    doc["cam_ip"]        = camIp;
+    doc["ap_ip"]         = "192.168.4.1";
+    doc["cam_stream"]    = wifiConnected ? ("http://" + camIp + ":81/stream") : "http://192.168.4.1:81/stream";
+    doc["wifi"]          = wifiConnected ? "CONNECTED" : "CONNECTING";
+    doc["ts"]            = now;
 
     serializeJson(doc, Serial);
     Serial.println();

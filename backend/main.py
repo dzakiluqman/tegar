@@ -293,14 +293,62 @@ class ConnectionManager:
             })
 
             if supabase_client:
-                try:
-                    supabase_client.table("telemetry_events").insert({
-                        "event_type": "DANGER",
-                        "message": event_item["desc"],
-                        "metadata": {"distance": dist, "pitch": pitch}
-                    }).execute()
-                except Exception as db_err:
-                    logger.debug(f"Supabase event insert: {db_err}")
+                def _bg_events_log(desc=event_item["desc"], d=dist, p=pitch, sess_id=self.active_session_id):
+                    try:
+                        supabase_client.table("telemetry_events").insert({
+                            "event_type": "DANGER",
+                            "message": desc,
+                            "metadata": {"distance": d, "pitch": p}
+                        }).execute()
+                    except Exception:
+                        pass
+                    if sess_id:
+                        try:
+                            supabase_client.table("posture_audit_logs").insert({
+                                "session_id": sess_id,
+                                "event_type": "DANGER",
+                                "severity": "BAHAYA",
+                                "description": desc,
+                                "created_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+                            }).execute()
+                        except Exception:
+                            pass
+                asyncio.create_task(asyncio.to_thread(_bg_events_log))
+
+        # MediaPipe Pose Ground-Truth Slouch Validation ("Membungkuk")
+        is_slouching = snapshot.get("is_slouching", False)
+        prev_slouch = getattr(self, "_prev_slouching", False)
+        if is_slouching and not prev_slouch:
+            slouch_event = {
+                "id": int(now_ms),
+                "time": time.strftime("%H:%M:%S"),
+                "badge": "SLOUCH",
+                "desc": f"Postur tubuh membungkuk divalidasi kamera MediaPipe (Neck: {snapshot.get('neck_angle', '--')}°)"
+            }
+            self.recent_events.insert(0, slouch_event)
+            if len(self.recent_events) > 50:
+                self.recent_events.pop()
+
+            await self.broadcast({
+                "type": "event",
+                "event": slouch_event
+            })
+
+            if supabase_client and self.active_session_id:
+                def _bg_slouch_log(desc=slouch_event["desc"], sess_id=self.active_session_id):
+                    try:
+                        supabase_client.table("posture_audit_logs").insert({
+                            "session_id": sess_id,
+                            "event_type": "SLOUCH_DETECTED",
+                            "severity": "BAHAYA",
+                            "description": desc,
+                            "created_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+                        }).execute()
+                    except Exception:
+                        pass
+                asyncio.create_task(asyncio.to_thread(_bg_slouch_log))
+
+        self._prev_slouching = is_slouching
 
 manager = ConnectionManager()
 
@@ -379,6 +427,8 @@ class DualHardwareManager:
             hwid = (p.hwid or "").upper()
             if "BLUETOOTH" in desc or "BTH" in hwid or "BTHENUM" in hwid:
                 continue
+            if "ACPI" in hwid or p.device.upper() == "COM1":
+                continue
             cls = classify_port(p)
             candidates.append({
                 "port": p.device,
@@ -412,8 +462,9 @@ class DualHardwareManager:
             elif cls == "ESP12E" and not self.esp12e_port:
                 self.esp12e_port = port_name
 
-        # Fallback assignment
-        remaining = [d for d in avail if d not in (self.esp12e_port, self.esp32s3_port)]
+        # Fallback assignment only to genuine candidate ports
+        candidates = [p["port"] for p in ports if p.get("is_esp_candidate")]
+        remaining = [d for d in candidates if d not in (self.esp12e_port, self.esp32s3_port)]
         if not self.esp32s3_port and remaining:
             self.esp32s3_port = remaining.pop(0)
         if not self.esp12e_port and remaining:
@@ -476,8 +527,13 @@ def get_dynamic_modules() -> List[Dict[str, Any]]:
     esp32s3_active = hw_manager.esp32s3_connected
     esp12e_active = hw_manager.esp12e_connected
 
-    esp32s3_link = f"USB {hw_manager.esp32s3_port}" if (esp32s3_active and hw_manager.esp32s3_port) else (f"USB {hw_manager.esp32s3_port or 'COM5'} (Standby)")
-    esp12e_link = f"USB {hw_manager.esp12e_port}" if (esp12e_active and hw_manager.esp12e_port) else (f"USB {hw_manager.esp12e_port or 'COM3'} (Standby)")
+    esp32s3_link = f"USB {hw_manager.esp32s3_port}" if (esp32s3_active and hw_manager.esp32s3_port) else (f"USB {hw_manager.esp32s3_port or 'COM4'} (Standby)")
+    if esp12e_active and hw_manager.esp12e_port and "UDP" in hw_manager.esp12e_port:
+        esp12e_link = f"Wi-Fi UDP ({hw_manager.esp12e_port})"
+    elif esp12e_active and hw_manager.esp12e_port:
+        esp12e_link = f"USB {hw_manager.esp12e_port}"
+    else:
+        esp12e_link = f"USB {hw_manager.esp12e_port or 'COM3'} (Standby)"
 
     # 1. Main Controller / Desk Gateway (ESP32-S3-CAM) - id: 'esp-controller' for UI compatibility
     controller_module = {
@@ -491,9 +547,9 @@ def get_dynamic_modules() -> List[Dict[str, Any]]:
         "specs": {
             "core": "Xtensa® Dual-Core 32-bit LX7 @ 240MHz",
             "firmware": "PlatformIO Arduino / TEGAR Dual v2.2.0",
-            "hardwareId": f"USB\\VID_303A ({hw_manager.esp32s3_port or 'COM5'})",
+            "hardwareId": f"CH343/USB ({hw_manager.esp32s3_port or 'COM4'})",
             "protocol": "High-Speed USB CDC / 115200 Baud",
-            "subsystems": "HC-SR04, OV2640/3660, Traffic Light (GPIO 4/5/6), Buzzer (GPIO 7)",
+            "subsystems": "HC-SR04, OV5640 Cam, Traffic Light (GPIO 1/2/3), Buzzer (GPIO 47)",
         },
         "telemetry": {
             "primaryVal": 240,
@@ -544,7 +600,7 @@ def get_dynamic_modules() -> List[Dict[str, Any]]:
         "iconType": "ruler",
         "connectionLink": "ESP32-S3 GPIO 41 (Trig) / 42 (Echo)",
         "lastSync": now_formatted,
-        "status": "Active" if (esp32s3_active and cur_dist is not None) else "Standby",
+        "status": "Active" if esp32s3_active else "Standby",
         "specs": {
             "core": "Piezoelectric Ultrasonic Transducer (40kHz)",
             "firmware": "Interrupt Pulse-Width HAL v1.4",
@@ -552,7 +608,7 @@ def get_dynamic_modules() -> List[Dict[str, Any]]:
             "protocol": "Time-of-Flight (ToF) Digital Sonic Pulse",
         },
         "telemetry": {
-            "primaryVal": round(cur_dist, 1) if cur_dist is not None else None,
+            "primaryVal": (round(cur_dist, 1) if (cur_dist is not None and cur_dist < 400.0) else ("> 200" if cur_dist is not None else None)),
             "primaryUnit": "cm",
             "secondaries": [
                 {"label": "Echo Flight", "val": f"{echo_ms} ms" if echo_ms is not None else "--"},
@@ -591,18 +647,20 @@ def get_dynamic_modules() -> List[Dict[str, Any]]:
         }
     }
 
-    # 5. AI Vision Module (OV2640 / OV3660)
+    # 5. AI Vision Module (OV5640 / OV2640 / MediaPipe)
+    is_cam_connected = vision_pipeline.latest_metrics.get("stream_connected", False)
+    cam_link = "Local Camera / MediaPipe" if vision_pipeline.latest_metrics.get("stream_url") == "Local Camera" else "ESP32-S3 DVP Ribbon (16-Pin)"
     vision_module = {
         "id": "ov3660",
-        "name": "OV2640 / OV3660 Camera",
-        "hardware": "OV2640/3660",
+        "name": "OV5640 / OV2640 Camera",
+        "hardware": "OV5640/OV2640",
         "iconType": "video",
-        "connectionLink": "ESP32-S3 DVP Ribbon (16-Pin)",
+        "connectionLink": cam_link,
         "lastSync": now_formatted,
-        "status": "Active" if esp32s3_active else "Standby",
+        "status": "Active" if (is_cam_connected or esp32s3_active) else "Standby",
         "specs": {
-            "core": "OmniVision CMOS Image Sensor",
-            "firmware": "ESP32-CAM DVP Driver v2.1",
+            "core": "OmniVision 5MP CMOS Image Sensor",
+            "firmware": "MediaPipe Pose + ESP32-CAM DVP Driver",
             "hardwareId": "SCCB_ADDR_0x78 (ESP32-S3-CAM)",
             "protocol": "DMA Parallel / MJPEG 30FPS",
         },
@@ -610,9 +668,9 @@ def get_dynamic_modules() -> List[Dict[str, Any]]:
             "primaryVal": manager.latest_telemetry.get("ai_fps", 30.0),
             "primaryUnit": "FPS",
             "secondaries": [
-                {"label": "Resolution", "val": "1600x1200 UXGA"},
+                {"label": "Resolution", "val": "QVGA 320x240 @ 20MHz XCLK"},
                 {"label": "Host Board", "val": "ESP32-S3-CAM"},
-                {"label": "Pose Tracking", "val": "33 Keypoints Locked"},
+                {"label": "Pose Tracking", "val": "MediaPipe 33 Bones Locked"},
             ],
             "streamHeights": [14, 22, 50, 32, 80, 44, 40, 26, 54, 42, 76, 56, 48],
         }
@@ -624,21 +682,21 @@ def get_dynamic_modules() -> List[Dict[str, Any]]:
         "name": "Traffic Light & Buzzer Unit",
         "hardware": "Tri-Color LED + Piezo Buzzer",
         "iconType": "sliders",
-        "connectionLink": "ESP32-S3 GPIO 4, 5, 6 (LED) & 7 (Buzzer)",
+        "connectionLink": "ESP32-S3 GPIO 1, 2, 3 (LED) & 47 (Buzzer)",
         "lastSync": now_formatted,
         "status": "Active" if esp32s3_active else "Standby",
         "specs": {
             "core": "Industrial Tri-Color LED + 85dB Piezo Buzzer",
             "firmware": "PWM / GPIO Strobe Driver",
-            "hardwareId": "GPIO_PIN_4_5_6_7 (ESP32-S3)",
-            "protocol": "Active-High LED / Active-Low Buzzer",
+            "hardwareId": "GPIO_PIN_1_2_3_47 (ESP32-S3)",
+            "protocol": "Active-High LED / Active-High Buzzer",
         },
         "telemetry": {
             "primaryVal": cur_status,
             "primaryUnit": "STATUS",
             "secondaries": [
-                {"label": "Traffic Light", "val": "Red/Yel/Grn (GPIO 4/5/6)"},
-                {"label": "Buzzer Alarm", "val": "Active (GPIO 7)"},
+                {"label": "Traffic Light", "val": "Red/Yel/Grn (GPIO 1/2/3)"},
+                {"label": "Buzzer Alarm", "val": "Active (GPIO 47)"},
                 {"label": "Feedback Link", "val": "Live Posture Sync"},
             ],
             "streamHeights": [20, 35, 65, 40, 85, 55, 45, 30, 70, 50, 85, 60, 45],
@@ -741,10 +799,15 @@ async def pnp_hardware_watcher_loop():
                     in_w = hw_manager.esp32s3_ser.in_waiting
                     if in_w > 0:
                         raw = hw_manager.esp32s3_ser.read(in_w).decode("utf-8", errors="ignore")
-                        buf_s3 += raw
-                        if len(buf_s3) > 4096:
-                            buf_s3 = buf_s3[-512:]
+                        if in_w > 512:
+                            # Discard stale buffer to ensure pure 0ms latency
                             hw_manager.esp32s3_ser.reset_input_buffer()
+                            buf_s3 = raw[-256:] if len(raw) > 256 else raw
+                        else:
+                            buf_s3 += raw
+
+                        if len(buf_s3) > 1024:
+                            buf_s3 = buf_s3[-256:]
 
                         if "\n" in buf_s3:
                             lines = buf_s3.split("\n")
@@ -754,10 +817,15 @@ async def pnp_hardware_watcher_loop():
                                 if parsed:
                                     if parsed.get("distance") is not None and parsed.get("pitch") is not None:
                                         hw_manager.fusion.ingest_combined(parsed, hw_manager.esp32s3_port)
-                                    elif parsed.get("distance") is not None:
-                                        hw_manager.fusion.ingest_esp32s3(parsed, hw_manager.esp32s3_port)
-                                    elif parsed.get("pitch") is not None:
+                                    elif parsed.get("pitch") is not None and parsed.get("node") == "ESP12E":
                                         hw_manager.fusion.ingest_esp12e(parsed, hw_manager.esp32s3_port)
+                                    else:
+                                        hw_manager.fusion.ingest_esp32s3(parsed, hw_manager.esp32s3_port)
+
+                                    # Fast-path camera stream URL update (only switch if a valid station IP is reported)
+                                    cam_ip = parsed.get("cam_ip")
+                                    if cam_ip and cam_ip not in ("", "0.0.0.0", "192.168.4.1"):
+                                        vision_pipeline.update_stream_url(f"http://{cam_ip}:81/stream")
                                     break
                 except (serial.SerialException, OSError) as e:
                     logger.warning(f"⚠️ [PnP] ESP32-S3 disconnect: {e}")
@@ -772,18 +840,23 @@ async def pnp_hardware_watcher_loop():
             v_metrics = vision_pipeline.get_metrics()
             if v_metrics:
                 hw_manager.fusion.ingest_vision(v_metrics)
-                s3_data = hw_manager.fusion.esp32s3_data
-                if s3_data and s3_data.get("cam_stream"):
-                    vision_pipeline.update_stream_url(s3_data["cam_stream"])
-                elif s3_data and s3_data.get("cam_ip"):
-                    vision_pipeline.update_stream_url(f"http://{s3_data['cam_ip']}:81/stream")
 
-            # Check if ESP-12E UDP connection is live
-            if hw_manager.esp12e_port and "UDP" in hw_manager.esp12e_port:
-                if now - hw_manager.fusion.esp12e_rx_time > 3.0:
-                    hw_manager.esp12e_connected = False
-                else:
-                    hw_manager.esp12e_connected = True
+            s3_data = hw_manager.fusion.esp32s3_data
+            if s3_data:
+                cam_ip = s3_data.get("cam_ip")
+                if cam_ip and cam_ip not in ("", "0.0.0.0", "192.168.4.1"):
+                    vision_pipeline.update_stream_url(f"http://{cam_ip}:81/stream")
+
+            # Live physical heartbeat check (Strict Zero Simulation)
+            if hw_manager.fusion.esp12e_rx_time > 0 and (now - hw_manager.fusion.esp12e_rx_time <= 5.0):
+                hw_manager.esp12e_connected = True
+            else:
+                hw_manager.esp12e_connected = False
+
+            if hw_manager.fusion.esp32s3_rx_time > 0 and (now - hw_manager.fusion.esp32s3_rx_time <= 5.0):
+                hw_manager.esp32s3_connected = True
+            else:
+                hw_manager.esp32s3_connected = False
 
             snapshot = hw_manager.fusion.get_fused_snapshot()
             if snapshot.get("mode") in ("HARDWARE", "HARDWARE_PARTIAL"):
@@ -791,9 +864,8 @@ async def pnp_hardware_watcher_loop():
 
                 # Hardware Actuator Feedback: Trigger Traffic Light & Buzzer on ESP32-S3
                 new_st = snapshot.get("status")
-                if new_st and new_st != hw_manager.last_status_sent:
                 now_act = time.time()
-                if new_st and (new_st != hw_manager.last_status_sent or (now_act - getattr(hw_manager, "_last_act_sync", 0) > 1.0)):
+                if new_st and (new_st != hw_manager.last_status_sent or (now_act - getattr(hw_manager, "_last_act_sync", 0) > 1.5)):
                     hw_manager.last_status_sent = new_st
                     hw_manager._last_act_sync = now_act
                     hw_manager.write_actuator_feedback(new_st)
@@ -968,12 +1040,58 @@ async def get_vision_metrics():
     return vision_pipeline.get_metrics()
 
 @app.get("/api/vision/stream")
-async def get_annotated_vision_stream():
-    """Returns live multipart MJPEG stream with MediaPipe skeleton pose overlay."""
+async def get_annotated_vision_stream(mode: Optional[str] = "annotated"):
+    """Returns live multipart MJPEG stream with MediaPipe skeleton pose overlay (or raw if mode=raw)."""
     return StreamingResponse(
-        vision_pipeline.generate_mjpeg_stream(),
-        media_type="multipart/x-mixed-replace; boundary=frame"
+        vision_pipeline.generate_mjpeg_stream(mode=mode or "annotated"),
+        media_type="multipart/x-mixed-replace; boundary=frame",
+        headers={
+            "Cache-Control": "no-cache, no-store, must-revalidate",
+            "Pragma": "no-cache",
+            "Expires": "0",
+            "Access-Control-Allow-Origin": "*",
+            "Access-Control-Allow-Methods": "GET, OPTIONS",
+            "Access-Control-Allow-Headers": "*",
+        }
     )
+
+@app.post("/api/actuators/test")
+async def test_actuators():
+    """Triggers actuator diagnostic routine on ESP32-S3."""
+    if hw_manager.esp32s3_ser and hw_manager.esp32s3_ser.is_open:
+        try:
+            # 1. Send firmware native diagnostic command
+            hw_manager.esp32s3_ser.write(b"CMD:TEST_ACTUATORS\n")
+
+            # 2. Also run progressive sequence (compatible with all firmware versions)
+            async def _strobe_test():
+                for st in ("BAHAYA", "WASPADA", "AMAN"):
+                    if hw_manager.esp32s3_ser and hw_manager.esp32s3_ser.is_open:
+                        try:
+                            hw_manager.esp32s3_ser.write(f"STATUS:{st}\n".encode("utf-8"))
+                        except Exception:
+                            pass
+                    await asyncio.sleep(0.9)
+                # Restore previous status
+                if hw_manager.esp32s3_ser and hw_manager.esp32s3_ser.is_open and hw_manager.last_status_sent:
+                    try:
+                        hw_manager.esp32s3_ser.write(f"STATUS:{hw_manager.last_status_sent}\n".encode("utf-8"))
+                    except Exception:
+                        pass
+
+            asyncio.create_task(_strobe_test())
+            return {"status": "ok", "message": "Actuator test sequence dispatched to ESP32-S3 (LEDs & Buzzer)"}
+        except Exception as e:
+            return {"status": "error", "message": str(e)}
+    return {"status": "error", "message": "ESP32-S3 not connected via serial"}
+
+@app.post("/api/actuators/set")
+async def set_actuator_status(req: Dict[str, str]):
+    """Manually forces STATUS:AMAN, STATUS:WASPADA, or STATUS:BAHAYA to ESP32-S3."""
+    st = req.get("status", "STANDBY").upper()
+    hw_manager.write_actuator_feedback(st)
+    hw_manager.last_status_sent = st
+    return {"status": "ok", "applied_status": st}
 
 @app.get("/api/insights/prediction")
 async def get_insights_prediction(user_id: Optional[str] = None):
@@ -1013,12 +1131,21 @@ async def calibrate_sensor(req: CalibrationRequest):
     """
     1-Click Recalibration:
     Sets current posture as the ergonomic zero-point baseline.
+    Protected against out-of-range sensor timeouts (e.g. 999.0 cm or <= 0).
     """
-    raw_dist = manager.latest_telemetry.get("raw_distance") or 50.0
-    raw_pitch = manager.latest_telemetry.get("raw_pitch") or 0.0
+    raw_dist = manager.latest_telemetry.get("raw_distance")
+    raw_pitch = manager.latest_telemetry.get("raw_pitch")
 
-    dist_offset = round(raw_dist - (req.target_distance or 50.0), 1)
-    pitch_offset = round(raw_pitch, 1)
+    # Guard: Do not calibrate offset if distance is out of range, clear space, or invalid
+    if raw_dist is None or raw_dist >= 200.0 or raw_dist <= 0.0 or raw_dist == 999.0:
+        dist_offset = 0.0
+    else:
+        dist_offset = round(raw_dist - (req.target_distance or 50.0), 1)
+
+    if raw_pitch is None:
+        pitch_offset = 0.0
+    else:
+        pitch_offset = round(raw_pitch, 1)
 
     manager.calibration.update({
         "baseline_distance": req.target_distance or 50.0,
@@ -1088,43 +1215,52 @@ async def list_devices():
 @app.post("/api/devices/scan")
 async def scan_devices_endpoint():
     """Triggered by 'Scan Devices' button in web UI. Re-scans all ports and attempts dual handshake."""
-    ports = hw_manager.scan_usb_ports()
-    hw_manager.auto_assign_ports()
+    try:
+        ports = hw_manager.scan_usb_ports()
+        hw_manager.auto_assign_ports()
 
-    # Attempt connection to newly assigned ports
-    if hw_manager.esp32s3_port and (not hw_manager.esp32s3_ser or not hw_manager.esp32s3_ser.is_open):
-        s = await hw_manager.connect_port(hw_manager.esp32s3_port)
-        if s:
-            hw_manager.esp32s3_ser = s
-            hw_manager.esp32s3_connected = True
+        # Attempt connection to newly assigned ports
+        if hw_manager.esp32s3_port and (not hw_manager.esp32s3_ser or not hw_manager.esp32s3_ser.is_open):
+            s = await hw_manager.connect_port(hw_manager.esp32s3_port)
+            if s:
+                hw_manager.esp32s3_ser = s
+                hw_manager.esp32s3_connected = True
 
-    if hw_manager.esp12e_port and (not hw_manager.esp12e_ser or not hw_manager.esp12e_ser.is_open):
-        s = await hw_manager.connect_port(hw_manager.esp12e_port)
-        if s:
-            hw_manager.esp12e_ser = s
-            hw_manager.esp12e_connected = True
+        if hw_manager.esp12e_port and (not hw_manager.esp12e_ser or not hw_manager.esp12e_ser.is_open):
+            s = await hw_manager.connect_port(hw_manager.esp12e_port)
+            if s:
+                hw_manager.esp12e_ser = s
+                hw_manager.esp12e_connected = True
 
-    # Broadcast update to UI clients
-    await manager.broadcast({
-        "type": "device_status",
-        "status": "connected" if hw_manager.is_connected else "detected",
-        "port": hw_manager.current_port,
-        "device": hw_manager.esp32s3_info if hw_manager.esp32s3_connected else hw_manager.esp12e_info,
-        "modules": get_dynamic_modules()
-    })
+        # Broadcast update to UI clients
+        await manager.broadcast({
+            "type": "device_status",
+            "status": "connected" if hw_manager.is_connected else "detected",
+            "port": hw_manager.current_port,
+            "device": hw_manager.esp32s3_info if hw_manager.esp32s3_connected else hw_manager.esp12e_info,
+            "modules": get_dynamic_modules()
+        })
 
-    return {
-        "success": True,
-        "detected": hw_manager.is_connected,
-        "port": hw_manager.current_port,
-        "esp12e_port": hw_manager.esp12e_port,
-        "esp32s3_port": hw_manager.esp32s3_port,
-        "esp12e_connected": hw_manager.esp12e_connected,
-        "esp32s3_connected": hw_manager.esp32s3_connected,
-        "device": hw_manager.esp32s3_info,
-        "modules": get_dynamic_modules(),
-        "ports_found": len(ports)
-    }
+        return {
+            "success": True,
+            "detected": hw_manager.is_connected,
+            "port": hw_manager.current_port,
+            "esp12e_port": hw_manager.esp12e_port,
+            "esp32s3_port": hw_manager.esp32s3_port,
+            "esp12e_connected": hw_manager.esp12e_connected,
+            "esp32s3_connected": hw_manager.esp32s3_connected,
+            "device": hw_manager.esp32s3_info,
+            "modules": get_dynamic_modules(),
+            "ports_found": len(ports)
+        }
+    except Exception as scan_err:
+        logger.error(f"Error in scan_devices_endpoint: {scan_err}")
+        return {
+            "success": False,
+            "error": str(scan_err),
+            "modules": get_dynamic_modules(),
+            "ports_found": 0
+        }
 
 # =========================================================================
 # Session Lifecycle & Telemetry Ingestion Endpoints (Supabase 6 Tables)
@@ -1218,7 +1354,12 @@ async def log_telemetry_batch_endpoint(req: TelemetryBatchRequest):
             if p.get("distance") is not None and p.get("pitch") is not None
         ]
         if records:
-            supabase_client.table("telemetry_logs").insert(records).execute()
+            def _insert_logs():
+                try:
+                    supabase_client.table("telemetry_logs").insert(records).execute()
+                except Exception:
+                    pass
+            asyncio.create_task(asyncio.to_thread(_insert_logs))
         return {"success": True, "inserted": len(records)}
     except Exception as e:
         logger.debug(f"Telemetry batch insert notice: {e}")
@@ -1226,21 +1367,22 @@ async def log_telemetry_batch_endpoint(req: TelemetryBatchRequest):
 
 @app.post("/api/audit/log")
 async def log_audit_endpoint(req: PostureAuditRequest):
-    """Inserts a posture incident into public.posture_audit_logs."""
+    """Inserts a posture incident into public.posture_audit_logs asynchronously."""
     if not supabase_client:
         return {"success": True}
 
-    try:
-        supabase_client.table("posture_audit_logs").insert({
-            "session_id": req.session_id,
-            "event_type": req.event_type,
-            "description": req.description,
-            "severity": req.severity
-        }).execute()
-        return {"success": True}
-    except Exception as e:
-        logger.debug(f"Audit log insert notice: {e}")
-        return {"success": False, "error": str(e)}
+    def _insert_audit():
+        try:
+            supabase_client.table("posture_audit_logs").insert({
+                "session_id": req.session_id,
+                "event_type": req.event_type,
+                "description": req.description,
+                "severity": req.severity
+            }).execute()
+        except Exception:
+            pass
+    asyncio.create_task(asyncio.to_thread(_insert_audit))
+    return {"success": True}
 
 # =========================================================================
 # WebSocket Live Telemetry Endpoint

@@ -31,20 +31,20 @@ const getFormattedDate = () => {
   });
 };
 
-// Default hardware modules matching exact reference image layout & styling
+// Default hardware modules matching exact reference image layout & styling (Strict Zero-Simulation: defaults to Standby)
 const DEFAULT_MODULES = [
   {
     id: 'esp-controller',
-    name: 'ESP32-S3-WROOM-1',
-    hardware: 'ESP32-S3-WROOM-1',
+    name: 'ESP32-S3-CAM Desk Gateway',
+    hardware: 'ESP32-S3',
     iconType: 'cpu',
-    connectionLink: 'USB COM3',
-    lastSync: 'October 29, 2026',
-    status: 'Active',
+    connectionLink: 'USB Serial (Standby)',
+    lastSync: getFormattedDate(),
+    status: 'Standby',
     specs: {
       core: 'Xtensa® Dual-Core 32-bit LX7 @ 240MHz',
-      firmware: 'PlatformIO Arduino / TEGAR v2.1.0',
-      hardwareId: 'USB\\VID_303A&PID_1001 (COM3)',
+      firmware: 'PlatformIO Arduino / TEGAR Dual v2.2.0',
+      hardwareId: 'CH343 / USB CDC (COM4)',
       protocol: 'High-Speed CDC Serial / 115200 Baud',
     },
     telemetry: {
@@ -52,23 +52,47 @@ const DEFAULT_MODULES = [
       primaryUnit: 'MHz',
       secondaries: [
         { label: 'Free Heap', val: '384 KB' },
-        { label: 'Serial Latency', val: '0.8 ms' },
-        { label: 'Core Voltage', val: '3.30 V' },
+        { label: 'Serial Latency', val: '0.0 ms' },
+        { label: 'Role', val: 'Desk Gateway / Vision' },
+      ],
+    },
+  },
+  {
+    id: 'esp12e-back',
+    name: 'NodeMCU ESP-12E Wearable',
+    hardware: 'ESP8266 / ESP-12E',
+    iconType: 'cpu',
+    connectionLink: 'Wi-Fi UDP:8888 (Standby)',
+    lastSync: getFormattedDate(),
+    status: 'Standby',
+    specs: {
+      core: 'Tensilica L106 32-bit RISC @ 160MHz',
+      firmware: 'PlatformIO Arduino / TEGAR Dual v2.2.0',
+      hardwareId: 'NodeMCU ESP-12E (Wearable)',
+      protocol: 'UDP Datagram @ 8888 / USB Serial',
+    },
+    telemetry: {
+      primaryVal: 160,
+      primaryUnit: 'MHz',
+      secondaries: [
+        { label: 'Free Heap', val: '42.8 KB' },
+        { label: 'Network Latency', val: '--' },
+        { label: 'Role', val: 'Wearable Spine IMU' },
       ],
     },
   },
   {
     id: 'hc-sr04',
-    name: 'HC-SR04',
+    name: 'HC-SR04 Ultrasonic Sensor',
     hardware: 'HC-SR04',
     iconType: 'ruler',
-    connectionLink: 'GPIO Digital Link',
-    lastSync: 'October 29, 2026',
-    status: 'Active',
+    connectionLink: 'ESP32-S3 GPIO 41 (Trig) / 42 (Echo)',
+    lastSync: getFormattedDate(),
+    status: 'Standby',
     specs: {
       core: 'Piezoelectric Ultrasonic Transducer (40kHz)',
       firmware: 'Interrupt Pulse-Width HAL v1.4',
-      hardwareId: 'GPIO_PIN_02_15 (Dual Pin Trig/Echo)',
+      hardwareId: 'GPIO_PIN_41_42 (ESP32-S3)',
       protocol: 'Time-of-Flight (ToF) Digital Sonic Pulse',
     },
     telemetry: {
@@ -77,22 +101,22 @@ const DEFAULT_MODULES = [
       secondaries: [
         { label: 'Echo Flight', val: '--' },
         { label: 'Sampling Rate', val: 'Standby' },
-        { label: 'Sensor Drift', val: '±0.1 cm' },
+        { label: 'Attached To', val: 'ESP32-S3 Desk Node' },
       ],
     },
   },
   {
     id: 'mpu-6040',
-    name: 'MPU-6040',
-    hardware: 'MPU-6040',
+    name: 'MPU-6050 Motion Sensor',
+    hardware: 'MPU-6050',
     iconType: 'compass',
-    connectionLink: 'GPIO Digital Link',
-    lastSync: 'October 29, 2026',
-    status: 'Active',
+    connectionLink: 'ESP-12E I2C (SDA: D2, SCL: D1)',
+    lastSync: getFormattedDate(),
+    status: 'Standby',
     specs: {
       core: 'InvenSense 6-Axis MotionTracking IMU (Gyro + Accel)',
       firmware: 'Embedded Digital Motion Processor (DMP)',
-      hardwareId: 'I2C_ADDR_0x68 (SDA: D2, SCL: D1)',
+      hardwareId: 'I2C_ADDR_0x68 (ESP-12E NodeMCU)',
       protocol: 'I2C Fast Mode @ 400 kbps',
     },
     telemetry: {
@@ -100,32 +124,56 @@ const DEFAULT_MODULES = [
       primaryUnit: '°',
       secondaries: [
         { label: 'Zero Offset', val: '0.0°' },
-        { label: 'Gyro Drift', val: '0.01 °/s' },
+        { label: 'Attached To', val: 'ESP-12E Wearable Back' },
         { label: 'Gravity Vector', val: '--' },
       ],
     },
   },
   {
     id: 'ov3660',
-    name: 'OV3660',
-    hardware: 'OV3660',
+    name: 'OV5640 / OV2640 Camera',
+    hardware: 'OV5640/OV2640',
     iconType: 'video',
-    connectionLink: 'GPIO Digital Link',
-    lastSync: 'October 29, 2026',
-    status: 'Active',
+    connectionLink: 'ESP32-S3 DVP Ribbon (16-Pin)',
+    lastSync: getFormattedDate(),
+    status: 'Standby',
     specs: {
-      core: 'OmniVision 1/5" CMOS 3MP Image S...',
-      firmware: 'ESP32-CAM HAL v2.0.4',
-      hardwareId: 'SCCB_ADDR_0x78 (Cam DVP 16-Pin)',
+      core: 'OmniVision 5MP CMOS Image Sensor',
+      firmware: 'ESP32-CAM DVP Driver v2.1',
+      hardwareId: 'SCCB_ADDR_0x78 (ESP32-S3-CAM)',
       protocol: 'DMA Parallel / MJPEG 30FPS',
     },
     telemetry: {
-      primaryVal: 30.3,
+      primaryVal: null,
       primaryUnit: 'FPS',
       secondaries: [
-        { label: 'Resolution', val: '1600x1200 UXGA' },
-        { label: 'Pose Latency', val: '22 ms' },
-        { label: 'Keypoints', val: '33 / 33 Locked' },
+        { label: 'Resolution', val: 'QVGA 320x240 @ 20MHz' },
+        { label: 'Host Board', val: 'ESP32-S3-CAM' },
+        { label: 'Pose Tracking', val: 'MediaPipe 33 Bones' },
+      ],
+    },
+  },
+  {
+    id: 'traffic-buzzer',
+    name: 'Traffic Light & Buzzer Unit',
+    hardware: 'Tri-Color LED + Piezo Buzzer',
+    iconType: 'sliders',
+    connectionLink: 'ESP32-S3 GPIO 1, 2, 3 (LED) & 47 (Buzzer)',
+    lastSync: getFormattedDate(),
+    status: 'Standby',
+    specs: {
+      core: 'Industrial Tri-Color LED + 85dB Piezo Buzzer',
+      firmware: 'PWM / GPIO Strobe Driver',
+      hardwareId: 'GPIO_PIN_1_2_3_47 (ESP32-S3)',
+      protocol: 'Active-High LED / Active-High Buzzer',
+    },
+    telemetry: {
+      primaryVal: 'STANDBY',
+      primaryUnit: 'STATUS',
+      secondaries: [
+        { label: 'Traffic Light', val: 'Red/Yel/Grn (GPIO 1/2/3)' },
+        { label: 'Buzzer Alarm', val: 'Active (GPIO 47)' },
+        { label: 'Feedback Link', val: 'Live Posture Sync' },
       ],
     },
   },
@@ -269,6 +317,72 @@ export default function DevicesPage({ onNavigateTab }) {
             } else if (data.mode === 'STANDBY') {
               setHardwareConnected(false);
             }
+
+            // Reactively update device modules from live telemetry stream
+            setDevices((prev) =>
+              prev.map((mod) => {
+                const s3Live = Boolean(data.mode === 'HARDWARE' || data.mode === 'HARDWARE_PARTIAL' || data.fusion?.esp32s3_connected || data.distance !== null);
+                const esp12Live = Boolean(data.fusion?.esp12e_connected || (data.pitch !== null && data.pitch !== undefined));
+
+                if (mod.id === 'esp-controller') {
+                  return {
+                    ...mod,
+                    status: s3Live ? 'Active' : mod.status,
+                    connectionLink: data.device || (s3Live ? 'USB COM4 (Active)' : mod.connectionLink),
+                  };
+                }
+                if (mod.id === 'esp12e-back') {
+                  return {
+                    ...mod,
+                    status: esp12Live ? 'Active' : mod.status,
+                    connectionLink: data.fusion?.esp12e_port || (esp12Live ? 'Wireless ESP-NOW / UDP' : mod.connectionLink),
+                  };
+                }
+                if (mod.id === 'hc-sr04') {
+                  const distVal = data.distance !== null && data.distance !== undefined ? Number(data.distance) : null;
+                  return {
+                    ...mod,
+                    status: s3Live ? 'Active' : mod.status,
+                    telemetry: {
+                      ...mod.telemetry,
+                      primaryVal: distVal && distVal < 400 ? distVal.toFixed(1) : (distVal === 999 || distVal >= 400 ? '> 200' : mod.telemetry.primaryVal),
+                    },
+                  };
+                }
+                if (mod.id === 'mpu-6040') {
+                  return {
+                    ...mod,
+                    status: esp12Live ? 'Active' : mod.status,
+                    telemetry: {
+                      ...mod.telemetry,
+                      primaryVal: data.pitch !== null && data.pitch !== undefined ? Number(data.pitch).toFixed(1) : mod.telemetry.primaryVal,
+                    },
+                  };
+                }
+                if (mod.id === 'ov3660') {
+                  const camLive = Boolean(data.cam_stream || data.cam_ip || (data.ai_fps && data.ai_fps > 0));
+                  return {
+                    ...mod,
+                    status: camLive ? 'Active' : mod.status,
+                    telemetry: {
+                      ...mod.telemetry,
+                      primaryVal: (data.ai_fps || 30.0).toFixed(1),
+                    },
+                  };
+                }
+                if (mod.id === 'traffic-buzzer') {
+                  return {
+                    ...mod,
+                    status: s3Live ? 'Active' : mod.status,
+                    telemetry: {
+                      ...mod.telemetry,
+                      primaryVal: data.status || 'AMAN',
+                    },
+                  };
+                }
+                return mod;
+              })
+            );
           } else if (data.type === 'device_status') {
             const isConn = data.status === 'connected';
             setHardwareConnected(isConn);

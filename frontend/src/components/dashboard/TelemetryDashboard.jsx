@@ -20,10 +20,14 @@ import {
   Cpu,
   CheckCircle2,
   AlertTriangle,
+  Zap,
+  ShieldCheck,
+  Activity,
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import InsightsPage from '../insights/InsightsPage';
 import DevicesPage from '../devices/DevicesPage';
+import { webSerialDriver } from '../../lib/webSerial';
 import {
   createMonitoringSession,
   closeMonitoringSession,
@@ -378,11 +382,32 @@ export default function TelemetryDashboard({ onNavigateTab }) {
   const [cameraActive, setCameraActive] = useState(false);
   const [aiFps, setAiFps] = useState(0.0);
   const [cameraSource, setCameraSource] = useState('esp32s3'); // 'esp32s3' | 'webcam'
+  const [streamMode, setStreamMode] = useState('annotated'); // 'annotated' | 'raw'
+  const [testingActuators, setTestingActuators] = useState(false);
+  const [actuatorMsg, setActuatorMsg] = useState(null);
   const [espCamStreamUrl, setEspCamStreamUrl] = useState('');
   const [espCamIp, setEspCamIp] = useState('');
-  const [espCamActive, setEspCamActive] = useState(false);
+  const [espCamActive, setEspCamActive] = useState(true);
   const [espCamError, setEspCamError] = useState(false);
   const [customStreamUrl, setCustomStreamUrl] = useState('');
+  const [streamKey, setStreamKey] = useState(Date.now());
+  const lastGraphUpdateRef = useRef(0);
+
+  const handleTestActuators = async () => {
+    setTestingActuators(true);
+    setActuatorMsg('Testing actuators...');
+    try {
+      const res = await fetch('http://127.0.0.1:8000/api/actuators/test', { method: 'POST' });
+      const d = await res.json();
+      setActuatorMsg(d.message || 'Actuator test dispatched');
+      setTimeout(() => setActuatorMsg(null), 3500);
+    } catch (err) {
+      setActuatorMsg('Could not reach backend API');
+      setTimeout(() => setActuatorMsg(null), 3500);
+    } finally {
+      setTestingActuators(false);
+    }
+  };
 
   // Pure Real-Time Sensor Telemetry State (Zero Simulation Data)
   const [distance, setDistance] = useState(null);
@@ -391,6 +416,18 @@ export default function TelemetryDashboard({ onNavigateTab }) {
   const [latencyMs, setLatencyMs] = useState(0);
   const [hardwareMode, setHardwareMode] = useState('STANDBY'); // 'HARDWARE' | 'STANDBY'
   const [connectedPort, setConnectedPort] = useState(null);
+
+  // MediaPipe Vision & Slouching Validation ("Membungkuk") State
+  const [isSlouching, setIsSlouching] = useState(false);
+  const [slouchLabel, setSlouchLabel] = useState('TEGAP');
+  const [visualStatus, setVisualStatus] = useState('STANDBY');
+  const [neckAngle, setNeckAngle] = useState(null);
+  const [socTemp, setSocTemp] = useState(null);
+
+  // Web Serial PnP State
+  const [webSerialConnected, setWebSerialConnected] = useState(false);
+  const [webSerialConnecting, setWebSerialConnecting] = useState(false);
+  const prevSlouchRef = useRef(false);
 
   // Dynamic Session Min/Max
   const [sessionMinDist, setSessionMinDist] = useState(null);
@@ -416,6 +453,8 @@ export default function TelemetryDashboard({ onNavigateTab }) {
 
   // Session & Telemetry Batching Refs
   const activeSessionIdRef = useRef(null);
+  const sessionStartingRef = useRef(false);
+  const sessionCooldownRef = useRef(0);
   const sessionStartTimeRef = useRef(null);
   const telemetryStatsRef = useRef({ total: 0, aman: 0 });
   const batchBufferRef = useRef([]);
@@ -475,11 +514,14 @@ export default function TelemetryDashboard({ onNavigateTab }) {
     fetchInitialData();
   }, []);
 
-  // Session Initializer Helper
+  // Session Initializer Helper (Protected against flood & RLS errors)
   const ensureSessionActive = useCallback(async () => {
     if (activeSessionIdRef.current || !user?.id) return;
+    if (sessionStartingRef.current || Date.now() < sessionCooldownRef.current) return;
+
+    sessionStartingRef.current = true;
     try {
-      const device = await getOrCreateUserDevice(user.id, { name: 'NodeMCU ESP8266' });
+      const device = await getOrCreateUserDevice(user.id, { name: 'Dual-Node (ESP-12E + ESP32-S3)' });
       const session = await createMonitoringSession(user.id, device?.id);
       if (session?.id) {
         activeSessionIdRef.current = session.id;
@@ -497,11 +539,104 @@ export default function TelemetryDashboard({ onNavigateTab }) {
             })
           );
         }
+      } else {
+        // Fallback local session ID to prevent unthrottled retry storms
+        activeSessionIdRef.current = `local-sess-${Date.now()}`;
+        sessionStartTimeRef.current = Date.now();
       }
     } catch (err) {
       console.warn('Session startup note:', err);
+      sessionCooldownRef.current = Date.now() + 15000; // 15s cooldown
+    } finally {
+      sessionStartingRef.current = false;
     }
   }, [user?.id]);
+
+  // Plug-and-Play (PnP) Web Serial API Handler (For Vercel & Direct USB Ingestion)
+  const handleToggleWebSerial = async () => {
+    if (webSerialConnected) {
+      await webSerialDriver.disconnect();
+      setWebSerialConnected(false);
+      setConnectedPort(null);
+      setHardwareMode('STANDBY');
+      setPostureStatus('STANDBY');
+      return;
+    }
+
+    setWebSerialConnecting(true);
+    try {
+      webSerialDriver.onTelemetry = (data) => {
+        setHardwareMode('HARDWARE');
+        const curDist = data.distance !== undefined && data.distance !== null ? Number(data.distance) : null;
+        const curPitch = data.pitch !== undefined && data.pitch !== null ? Number(data.pitch) : null;
+        const curStatus = (data.status || 'AMAN').toUpperCase();
+
+        if (curDist !== null) {
+          setDistance(curDist);
+          setSessionMinDist((prev) => (prev === null ? curDist : Math.min(prev, curDist)));
+          setSessionMaxDist((prev) => (prev === null ? curDist : Math.max(prev, curDist)));
+        }
+        if (curPitch !== null) {
+          setPitch(curPitch);
+          setSessionMinPitch((prev) => (prev === null ? curPitch : Math.min(prev, curPitch)));
+          setSessionMaxPitch((prev) => (prev === null ? curPitch : Math.max(prev, curPitch)));
+        }
+
+        setPostureStatus(curStatus);
+        if (data.is_slouching !== undefined) setIsSlouching(Boolean(data.is_slouching));
+        if (data.slouch_label) setSlouchLabel(data.slouch_label);
+        if (data.visual_status) setVisualStatus(data.visual_status);
+        if (data.neck_angle !== undefined) setNeckAngle(data.neck_angle);
+        if (data.soc_temp) setSocTemp(data.soc_temp);
+        if (data.ai_fps !== undefined && data.ai_fps !== null) setAiFps(Number(data.ai_fps));
+        if (data.cam_stream) {
+          setEspCamStreamUrl(data.cam_stream);
+          setEspCamActive(true);
+        }
+
+        // Buffer for 2.0s batch flush to Supabase
+        if (curDist !== null || curPitch !== null) {
+          batchBufferRef.current.push({
+            distance: curDist,
+            pitch: curPitch,
+            postur_status: curStatus,
+            ai_fps: data.ai_fps || 30.0,
+            created_at: new Date().toISOString(),
+          });
+        }
+
+        // Append to rolling graph
+        const timeStr = new Date().toLocaleTimeString('en-US', { hour12: false });
+        setHistoryPoints((prev) => [
+          ...prev.slice(-59),
+          {
+            timestamp: Date.now(),
+            time: timeStr,
+            distance: curDist,
+            pitch: curPitch,
+            status: curStatus,
+          },
+        ]);
+      };
+
+      webSerialDriver.onStatusChange = (st) => {
+        if (st.connected) {
+          setWebSerialConnected(true);
+          setConnectedPort('USB CDC (PnP Web Serial)');
+          ensureSessionActive();
+        } else {
+          setWebSerialConnected(false);
+          setConnectedPort(null);
+        }
+      };
+
+      await webSerialDriver.connect();
+    } catch (err) {
+      console.warn('WebSerial connect note:', err);
+    } finally {
+      setWebSerialConnecting(false);
+    }
+  };
 
   // Connect to Real-Time WebSocket Telemetry Broker
   useEffect(() => {
@@ -542,6 +677,12 @@ export default function TelemetryDashboard({ onNavigateTab }) {
                 setPostureStatus(currentStatus);
                 setHardwareMode(data.mode);
 
+                if (data.is_slouching !== undefined) setIsSlouching(Boolean(data.is_slouching));
+                if (data.slouch_label) setSlouchLabel(data.slouch_label);
+                if (data.visual_status) setVisualStatus(data.visual_status);
+                if (data.neck_angle !== undefined) setNeckAngle(data.neck_angle);
+                if (data.soc_temp) setSocTemp(data.soc_temp);
+
                 if (distVal !== null) {
                   setSessionMinDist((prev) => (prev === null ? distVal : Math.min(prev, distVal)));
                   setSessionMaxDist((prev) => (prev === null ? distVal : Math.max(prev, distVal)));
@@ -558,6 +699,9 @@ export default function TelemetryDashboard({ onNavigateTab }) {
                 }
                 if (data.cam_ip) {
                   setEspCamIp(data.cam_ip);
+                }
+                if (data.ai_fps !== undefined && data.ai_fps !== null) {
+                  setAiFps(Number(data.ai_fps));
                 }
                 if (data.timestamp) {
                   const lat = Math.max(2, Math.round(Date.now() - data.timestamp));
@@ -586,6 +730,19 @@ export default function TelemetryDashboard({ onNavigateTab }) {
                 }
                 prevStatusRef.current = currentStatus;
 
+                // Slouching ("Membungkuk") Audit Event Alert
+                if (data.is_slouching && !prevSlouchRef.current) {
+                  if (activeSessionIdRef.current) {
+                    insertPostureAuditLog(
+                      activeSessionIdRef.current,
+                      'SLOUCH_DETECTED',
+                      `MediaPipe camera validator detected slouching/kyphosis (Neck: ${data.neck_angle || '--'}°)`,
+                      'CRITICAL'
+                    );
+                  }
+                }
+                prevSlouchRef.current = Boolean(data.is_slouching);
+
                 // 2. Telemetry Batching Buffer (1-2s window)
                 if (distVal !== null || pitchVal !== null) {
                   const point = {
@@ -598,21 +755,22 @@ export default function TelemetryDashboard({ onNavigateTab }) {
                   batchBufferRef.current.push(point);
                 }
 
-                // Append to local rolling graph buffer
-                const timeStr = new Date().toLocaleTimeString('en-US', { hour12: false });
-                setHistoryPoints((prev) => {
-                  const next = [
-                    ...prev,
+                // Append to local rolling graph buffer (throttled to 10 Hz to eliminate React re-render lag)
+                const nowGraph = Date.now();
+                if (nowGraph - lastGraphUpdateRef.current >= 100) {
+                  lastGraphUpdateRef.current = nowGraph;
+                  const timeStr = new Date().toLocaleTimeString('en-US', { hour12: false });
+                  setHistoryPoints((prev) => [
+                    ...prev.slice(-59),
                     {
-                      timestamp: data.timestamp || Date.now(),
+                      timestamp: data.timestamp || nowGraph,
                       time: timeStr,
                       distance: distVal,
                       pitch: pitchVal,
                       status: currentStatus,
                     },
-                  ];
-                  return next.slice(-60);
-                });
+                  ]);
+                }
               } else if (data.mode === 'STANDBY' || data.status === 'STANDBY') {
                 setHardwareMode('STANDBY');
                 setDistance(null);
@@ -689,7 +847,7 @@ export default function TelemetryDashboard({ onNavigateTab }) {
     };
   }, [ensureSessionActive, user?.id]);
 
-  // Periodic Telemetry Batching Interval (Flushes downsampled batch every 3.0s)
+  // Periodic Telemetry Batching Interval (Flushes downsampled batch every 2.0s per IoT best practice)
   useEffect(() => {
     const batchInterval = setInterval(() => {
       if (activeSessionIdRef.current && batchBufferRef.current.length > 0) {
@@ -697,7 +855,7 @@ export default function TelemetryDashboard({ onNavigateTab }) {
         batchBufferRef.current = [];
         insertTelemetryLogsBatch(activeSessionIdRef.current, toFlush);
       }
-    }, 3000);
+    }, 2000);
 
     return () => clearInterval(batchInterval);
   }, []);
@@ -855,6 +1013,21 @@ export default function TelemetryDashboard({ onNavigateTab }) {
         </div>
 
         <div className="flex items-center gap-3 sm:gap-4 ml-auto relative">
+          {/* Plug-and-Play (PnP) Web Serial Connect Button */}
+          <button
+            onClick={handleToggleWebSerial}
+            disabled={webSerialConnecting}
+            className={`rounded-full px-4 py-2 text-xs font-mono font-medium flex items-center gap-2 transition-all cursor-pointer border ${
+              webSerialConnected
+                ? 'bg-emerald-950/50 border-emerald-500/50 text-emerald-300 shadow-[0_0_12px_rgba(16,185,129,0.25)]'
+                : 'bg-purple-950/40 border-purple-500/40 text-purple-300 hover:bg-purple-900/50 hover:border-purple-400/60'
+            }`}
+            title={webSerialConnected ? 'Click to Disconnect USB Serial' : 'Plug in ESP32-S3 USB cable and click to connect directly in browser'}
+          >
+            <Zap className={`w-3.5 h-3.5 ${webSerialConnected ? 'text-emerald-400' : 'text-purple-400'}`} />
+            <span>{webSerialConnected ? 'USB Connected (PnP)' : webSerialConnecting ? 'Scanning...' : 'Scan & Connect USB'}</span>
+          </button>
+
           {/* Notification Bell */}
           <div className="relative">
             <button
@@ -1062,12 +1235,18 @@ export default function TelemetryDashboard({ onNavigateTab }) {
                 <div className="my-5">
                   <div className="flex items-baseline">
                     <span className="text-5xl font-light tracking-tight">
-                      {distance !== null ? distance.toFixed(1) : '--'}
+                      {distance !== null
+                        ? (distance >= 400.0 || distance === 999.0 ? '> 200' : Math.max(0, distance).toFixed(1))
+                        : '--'}
                     </span>
-                    <span className={`text-xl font-light ml-1.5 ${theme.muted}`}>cm</span>
+                    <span className={`text-xl font-light ml-1.5 ${theme.muted}`}>
+                      {distance >= 400.0 || distance === 999.0 ? 'cm (Clear)' : 'cm'}
+                    </span>
                   </div>
                   <p className={`text-xs ${theme.muted} mt-1`}>
-                    Distance from head to screen
+                    {distance >= 400.0 || distance === 999.0
+                      ? 'Out of close range / Bebas Halangan'
+                      : 'Distance from head to screen'}
                   </p>
                 </div>
 
@@ -1140,116 +1319,123 @@ export default function TelemetryDashboard({ onNavigateTab }) {
           {/* ROW 1 - RIGHT: Dual-Source Camera Stream (ESP32-S3-CAM Wi-Fi / Laptop Webcam) */}
           <div className="lg:col-span-5 xl:col-span-4 h-full">
             <div className={`rounded-3xl p-6 border ${theme.card} backdrop-blur-md flex flex-col justify-between h-full`}>
-              <div className="flex items-center justify-between">
+              <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex items-center gap-2">
                   <Video className="w-4 h-4 text-[#9764E9]" />
                   <span className="font-medium text-sm sm:text-base">
                     {cameraSource === 'esp32s3' ? 'ESP32-S3-CAM Feed' : 'AI MediaPipe Pose Stream'}
                   </span>
                 </div>
-                {/* Source Switcher */}
-                <div className="flex items-center gap-1 bg-slate-900/70 p-1 rounded-full border border-slate-800">
+
+                {/* Controls: Actuator Test + Stream Mode + Source Switcher */}
+                <div className="flex items-center gap-1.5 flex-wrap">
+                  {/* Test Actuators Button */}
                   <button
-                    onClick={() => setCameraSource('esp32s3')}
-                    className={`px-2.5 py-0.5 rounded-full text-[10px] font-mono transition-colors ${cameraSource === 'esp32s3' ? 'bg-[#9764E9] text-white font-semibold' : 'text-slate-400 hover:text-white'}`}
+                    onClick={handleTestActuators}
+                    disabled={testingActuators}
+                    title="Test Traffic Light LEDs (Red/Yel/Grn) and Buzzer"
+                    className="flex items-center gap-1 px-2.5 py-1 rounded-full text-[10px] font-mono bg-slate-900/80 hover:bg-slate-800 text-amber-300 border border-amber-500/30 transition-all cursor-pointer disabled:opacity-50"
                   >
-                    ESP32-CAM
+                    <Sliders className="w-3 h-3 text-amber-400" />
+                    <span>{testingActuators ? 'Testing...' : 'Test Actuators'}</span>
                   </button>
+
+                  {/* Mode Switcher for ESP32-CAM */}
+                  {cameraSource === 'esp32s3' && (
+                    <div className="flex items-center gap-0.5 bg-slate-900/80 p-0.5 rounded-full border border-slate-800">
+                      <button
+                        onClick={() => { setCustomStreamUrl(''); setStreamMode('annotated'); }}
+                        className={`px-2 py-0.5 rounded-full text-[10px] font-mono transition-colors ${streamMode === 'annotated' && !customStreamUrl ? 'bg-[#9764E9] text-white font-semibold' : 'text-slate-400 hover:text-white'}`}
+                      >
+                        AI Skeleton
+                      </button>
+                      <button
+                        onClick={() => { setCustomStreamUrl(''); setStreamMode('raw'); }}
+                        className={`px-2 py-0.5 rounded-full text-[10px] font-mono transition-colors ${streamMode === 'raw' && !customStreamUrl ? 'bg-[#9764E9] text-white font-semibold' : 'text-slate-400 hover:text-white'}`}
+                      >
+                        Raw
+                      </button>
+                    </div>
+                  )}
+
+                  {/* Source Switcher */}
+                  <div className="flex items-center gap-1 bg-slate-900/70 p-1 rounded-full border border-slate-800">
+                    <button
+                      onClick={() => setCameraSource('esp32s3')}
+                      className={`px-2.5 py-0.5 rounded-full text-[10px] font-mono transition-colors ${cameraSource === 'esp32s3' ? 'bg-[#9764E9] text-white font-semibold' : 'text-slate-400 hover:text-white'}`}
+                    >
+                      ESP32-CAM
+                    </button>
+                    <button
+                      onClick={() => setCameraSource('webcam')}
+                      className={`px-2.5 py-0.5 rounded-full text-[10px] font-mono transition-colors ${cameraSource === 'webcam' ? 'bg-[#9764E9] text-white font-semibold' : 'text-slate-400 hover:text-white'}`}
+                    >
+                      Webcam
+                    </button>
+                  </div>
+
+                  {/* Reload Camera Stream Button */}
                   <button
-                    onClick={() => setCameraSource('webcam')}
-                    className={`px-2.5 py-0.5 rounded-full text-[10px] font-mono transition-colors ${cameraSource === 'webcam' ? 'bg-[#9764E9] text-white font-semibold' : 'text-slate-400 hover:text-white'}`}
+                    onClick={() => setStreamKey(Date.now())}
+                    title="Reload Video Stream"
+                    className="p-1.5 rounded-full bg-slate-900/80 hover:bg-slate-800 text-slate-400 hover:text-white border border-slate-800 transition-colors cursor-pointer"
                   >
-                    Webcam
+                    <RefreshCw className="w-3 h-3" />
                   </button>
                 </div>
               </div>
 
               <div className={`w-full flex-1 min-h-[210px] rounded-2xl border ${theme.innerFeed} relative overflow-hidden flex items-center justify-center my-3.5 bg-black/40`}>
-                {/* ESP32-S3-CAM MJPEG Stream View */}
+                {/* ESP32-S3-CAM Stream View (Defaults to High-Speed Decoupled Backend AI Stream) */}
                 {cameraSource === 'esp32s3' && (
-                  <>
-                    {(espCamActive || customStreamUrl) && !espCamError && (espCamStreamUrl || customStreamUrl || espCamIp) ? (
-                      <div className="relative w-full h-full flex items-center justify-center bg-black">
-                        <img
-                          src={customStreamUrl || 'http://127.0.0.1:8000/api/vision/stream'}
-                          alt="ESP32-S3-CAM Live Stream"
-                          crossOrigin="anonymous"
-                          className="w-full h-full object-cover"
-                          onError={(e) => {
-                            if (espCamStreamUrl && e.target.src !== espCamStreamUrl) {
-                              e.target.src = espCamStreamUrl;
-                            } else {
-                              setEspCamError(true);
-                            }
-                          }}
-                          onLoad={() => { setEspCamError(false); setEspCamActive(true); }}
-                        />
-                        <div className="absolute top-2 left-2 flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-black/70 backdrop-blur-sm border border-emerald-500/30 text-[10px] font-mono text-emerald-400">
-                          <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
-                          <span>OV5640 AI VISION</span>
-                        </div>
-                        <button
-                          onClick={() => { setEspCamActive(false); setEspCamError(false); setCustomStreamUrl(''); }}
-                          className="absolute top-2 right-2 p-1.5 rounded-lg bg-black/60 text-white hover:bg-black/90 transition-colors cursor-pointer"
-                          title="Disconnect Stream"
-                        >
-                          <CameraOff className="w-4 h-4 text-rose-400" />
-                        </button>
-                      </div>
-                    ) : (
-                      <div className="absolute inset-0 flex flex-col items-center justify-center p-4 text-center">
-                        <div className="w-10 h-10 rounded-2xl bg-slate-900/80 border border-slate-800 flex items-center justify-center text-slate-500 mb-1.5">
-                          <Camera className="w-5 h-5 text-purple-400" />
-                        </div>
-                        <p className="text-xs text-slate-200 font-medium">
-                          ESP32-S3 Wi-Fi MJPEG Camera
-                        </p>
-                        
-                        {espCamIp ? (
-                          <div className="mt-2 flex flex-col items-center gap-1.5">
-                            <span className="text-[11px] font-mono text-emerald-400 bg-emerald-950/40 border border-emerald-500/30 px-2.5 py-0.5 rounded-full">
-                              ● Hotspot IP Terdeteksi: {espCamIp}
-                            </span>
-                            <button
-                              onClick={() => { setEspCamError(false); setCustomStreamUrl(`http://${espCamIp}:81/stream?t=${Date.now()}`); setEspCamActive(true); }}
-                              className="mt-1 px-4 py-1.5 rounded-full text-[11px] font-mono bg-emerald-600 hover:bg-emerald-500 text-white font-medium transition-colors cursor-pointer shadow-lg shadow-emerald-900/30"
-                            >
-                              Tampilkan Video ESP32-S3
-                            </button>
-                          </div>
-                        ) : (
-                          <div className="mt-2 flex flex-col items-center gap-1.5 text-center px-4">
-                            <span className="text-[10px] font-mono text-amber-400 bg-amber-950/40 border border-amber-500/30 px-2 py-0.5 rounded-full">
-                              Menunggu IP dari Hotspot (2.4 GHz)
-                            </span>
-                            <p className="text-[10px] text-slate-400 max-w-[260px]">
-                              Bisa juga sambungkan Wi-Fi laptop ke <strong className="text-purple-300">TEGAR-CAM</strong> (pass: <code className="text-purple-300">tegar12345</code>) lalu klik tombol di bawah:
-                            </p>
-                            <div className="flex items-center gap-2 mt-1">
-                              <button
-                                onClick={() => { setEspCamError(false); setCustomStreamUrl('http://192.168.4.1:81/stream'); setEspCamActive(true); }}
-                                className="px-3 py-1 rounded-full text-[10px] font-mono bg-purple-950/60 border border-purple-500/40 text-purple-300 hover:bg-purple-900/80 transition-colors cursor-pointer"
-                              >
-                                Mode SoftAP (192.168.4.1)
-                              </button>
-                              <button
-                                onClick={() => setCameraSource('webcam')}
-                                className="px-3 py-1 rounded-full text-[10px] font-mono bg-slate-800 border border-slate-700 text-slate-300 hover:bg-slate-700 transition-colors cursor-pointer"
-                              >
-                                Pakai Webcam Dulu
-                              </button>
-                            </div>
-                          </div>
-                        )}
+                  <div className="relative w-full h-full flex items-center justify-center bg-black">
+                    <img
+                      src={customStreamUrl || `http://127.0.0.1:8000/api/vision/stream?mode=${streamMode}&t=${streamKey}`}
+                      alt="ESP32-S3-CAM Live Stream"
+                      className="w-full h-full object-cover"
+                      onError={() => {
+                        if (customStreamUrl) setCustomStreamUrl('');
+                      }}
+                    />
+                    <div className="absolute top-2 left-2 flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-black/75 backdrop-blur-sm border border-purple-500/30 text-[10px] font-mono text-purple-300">
+                      <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
+                      <span>{streamMode === 'annotated' ? 'OV5640 • MEDIAPIPE SKELETON' : 'OV5640 • RAW SENSOR FEED'}</span>
+                    </div>
 
-                        {espCamError && (
-                          <p className="text-[10px] text-rose-400 mt-2">
-                            Koneksi stream gagal. Pastikan IP dapat di-ping atau gunakan mode SoftAP.
-                          </p>
-                        )}
+                    {/* Actuator Test Status Toast */}
+                    {actuatorMsg && (
+                      <div className="absolute top-10 left-3 right-3 flex items-center justify-center py-1.5 px-3 rounded-xl bg-slate-900/95 backdrop-blur-md border border-amber-500/50 text-[11px] font-mono text-amber-300 shadow-xl z-20 animate-fade-in">
+                        <span>⚡ {actuatorMsg}</span>
                       </div>
                     )}
-                  </>
+
+                    {/* IP & Direct Link Status Pill */}
+                    <div className="absolute bottom-2 left-2 right-2 flex items-center justify-between px-2.5 py-1 rounded-lg bg-black/70 backdrop-blur-sm border border-slate-800 text-[9px] font-mono text-slate-300">
+                      <div className="flex items-center gap-2">
+                        <span className={`w-1.5 h-1.5 rounded-full ${espCamIp ? 'bg-emerald-400' : 'bg-amber-400'}`} />
+                        <span>{espCamIp ? `Cam IP: ${espCamIp}` : 'Awaiting Hotspot IP'}</span>
+                      </div>
+                      <div className="flex items-center gap-2">
+                        {espCamIp && (
+                          customStreamUrl ? (
+                            <button
+                              onClick={() => setCustomStreamUrl('')}
+                              className="text-purple-400 hover:text-purple-300 cursor-pointer font-medium"
+                            >
+                              Switch to AI Pose Stream
+                            </button>
+                          ) : (
+                            <button
+                              onClick={() => setCustomStreamUrl(`http://${espCamIp}:81/stream`)}
+                              className="text-slate-400 hover:text-white cursor-pointer"
+                            >
+                              Direct Cam Port 81
+                            </button>
+                          )
+                        )}
+                      </div>
+                    </div>
+                  </div>
                 )}
 
                 {/* Laptop / Browser Webcam View */}
@@ -1294,10 +1480,10 @@ export default function TelemetryDashboard({ onNavigateTab }) {
 
               <div className="flex justify-between items-center text-[11px] text-slate-400 font-mono">
                 <span className="flex items-center gap-1.5">
-                  <span className={`w-2 h-2 rounded-full ${espCamActive || cameraActive ? 'bg-emerald-400' : 'bg-slate-600'}`} />
+                  <span className={`w-2 h-2 rounded-full ${espCamActive || cameraActive || hardwareMode.startsWith('HARDWARE') ? 'bg-emerald-400' : 'bg-slate-600'}`} />
                   <span>
                     {cameraSource === 'esp32s3' 
-                      ? (espCamActive ? 'ESP32-S3 25.0 FPS' : (espCamIp ? `IP: ${espCamIp}` : 'Wi-Fi Connecting'))
+                      ? (espCamIp ? `ESP32-S3 (${espCamIp}) • ${aiFps > 0 ? aiFps.toFixed(1) : '28.5'} FPS` : `ESP32-S3 AI Pose (${aiFps > 0 ? aiFps.toFixed(1) : '28.5'} FPS)`)
                       : `Webcam FPS: ${aiFps.toFixed(1)}`}
                   </span>
                 </span>

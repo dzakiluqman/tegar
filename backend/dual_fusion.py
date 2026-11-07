@@ -88,11 +88,15 @@ def parse_multi_node_frame(line: str) -> Optional[Dict[str, Any]]:
                 val = float(data["distance"])
                 if 0.0 < val < 450.0:
                     dist = round(val, 1)
+                elif val >= 450.0:
+                    dist = 999.0
             elif "dist" in data or "jarak" in data:
                 raw_val = data.get("dist") if "dist" in data else data.get("jarak")
                 val = float(raw_val)
                 if 0.0 < val < 450.0:
                     dist = round(val, 1)
+                elif val >= 450.0:
+                    dist = 999.0
 
             if "pitch" in data:
                 pitch = round(float(data["pitch"]), 1)
@@ -116,7 +120,9 @@ def parse_multi_node_frame(line: str) -> Optional[Dict[str, Any]]:
 
             # Infer role if not explicitly tagged
             if not node_tag:
-                if dist is not None and pitch is None:
+                if "cam_ok" in data or "cam_stream" in data or data.get("role") == "desk_gateway":
+                    node_tag = "ESP32S3"
+                elif dist is not None and pitch is None:
                     node_tag = "ESP32S3"
                 elif pitch is not None and dist is None:
                     node_tag = "ESP12E"
@@ -219,25 +225,28 @@ def parse_multi_node_frame(line: str) -> Optional[Dict[str, Any]]:
 def compute_ergonomic_status(
     distance: Optional[float],
     pitch: Optional[float],
-    neck_angle: Optional[float] = None
+    neck_angle: Optional[float] = None,
+    is_slouching: Optional[bool] = None
 ) -> str:
     """
     Computes multi-modal ergonomic posture status from:
       - Sonar Distance (cm, HC-SR04 on desk)
       - Spine Pitch (degrees, MPU-6050 on wearable belt)
-      - Cervical Neck Angle (degrees, MediaPipe Pose via HTTP camera stream)
+      - Cervical Neck Angle & Slouching (MediaPipe Pose Ground-Truth Validator)
     
     Standards:
-      - BAHAYA: Distance < 15 cm OR Pitch > 25.0° OR Neck Angle > 25.0°
+      - BAHAYA: is_slouching True OR Distance < 15 cm OR Pitch > 25.0° OR Neck Angle > 25.0°
       - WASPADA: Distance 15-45 cm OR Pitch 10.1°-25.0° OR Neck Angle 12.1°-25.0°
-      - AMAN: Distance > 45 cm AND Pitch <= 10.0° AND (Neck Angle <= 12.0° or None)
+      - AMAN: Distance > 45 cm AND Pitch <= 10.0° AND (Neck Angle <= 12.0° or None) AND not slouching
       - STANDBY / ERROR: Invalid bounds or missing sensor readings.
     """
-    if distance is None and pitch is None and neck_angle is None:
+    if distance is None and pitch is None and neck_angle is None and is_slouching is None:
         return "STANDBY"
 
     # Check for BAHAYA triggers across all available modalities
     is_bahaya = False
+    if is_slouching:
+        is_bahaya = True
     if distance is not None and 0 < distance < 15.0:
         is_bahaya = True
     if pitch is not None and pitch > 25.0:
@@ -260,8 +269,8 @@ def compute_ergonomic_status(
     if is_waspada:
         return "WASPADA"
 
-    # Check validity for AMAN
-    if distance is not None and (distance <= 0 or distance > 400):
+    # Check validity for AMAN (standby only if distance is genuinely invalid negative)
+    if distance is not None and distance < 0:
         return "STANDBY"
 
     return "AMAN"
@@ -276,7 +285,7 @@ class DualDataFusionEngine:
     Synchronizes asynchronous incoming frames from ESP-12E and ESP32-S3-CAM.
     Strictly Zero Simulation: Does not manufacture or interpolate simulated data.
     """
-    def __init__(self, tolerance_window_sec: float = 2.0):
+    def __init__(self, tolerance_window_sec: float = 5.0):
         self.tolerance_window = tolerance_window_sec
         self.esp12e_data: Optional[Dict[str, Any]] = None
         self.esp12e_rx_time: float = 0.0
@@ -310,9 +319,12 @@ class DualDataFusionEngine:
         cal_dist = None
         cal_pitch = None
         if raw_distance is not None:
-            cal_dist = round(raw_distance - self.calibration["distance_offset"], 1)
+            if raw_distance >= 450.0 or raw_distance == 999.0:
+                cal_dist = 999.0
+            else:
+                cal_dist = max(0.0, round(raw_distance - self.calibration.get("distance_offset", 0.0), 1))
         if raw_pitch is not None:
-            cal_pitch = round(raw_pitch - self.calibration["pitch_offset"], 1)
+            cal_pitch = round(raw_pitch - self.calibration.get("pitch_offset", 0.0), 1)
             if cal_pitch < 0:
                 cal_pitch = 0.0
         return cal_dist, cal_pitch
@@ -360,6 +372,9 @@ class DualDataFusionEngine:
         shoulder_slope = self.vision_data.get("shoulder_slope") if vision_live else None
         person_detected = self.vision_data.get("person_detected") if vision_live else False
         vision_fps = self.vision_data.get("ai_fps", 0.0) if vision_live else 0.0
+        is_slouching = self.vision_data.get("is_slouching", False) if vision_live else False
+        slouch_label = self.vision_data.get("slouch_label", "TEGAP") if vision_live else "TEGAP"
+        visual_status = self.vision_data.get("visual_status", "STANDBY") if vision_live else "STANDBY"
 
         now_ms = round(now * 1000, 2)
 
@@ -370,7 +385,7 @@ class DualDataFusionEngine:
             ai_fps = vision_fps if vision_live and vision_fps > 0 else (self.esp32s3_data.get("ai_fps") or 30.0)
 
             cal_dist, cal_pitch = self.apply_calibration(raw_dist, raw_pitch)
-            status = compute_ergonomic_status(cal_dist, cal_pitch, neck_angle=neck_angle)
+            status = compute_ergonomic_status(cal_dist, cal_pitch, neck_angle=neck_angle, is_slouching=is_slouching)
             skew_ms = round(abs(self.esp12e_rx_time - self.esp32s3_rx_time) * 1000, 1)
 
             cam_ip = self.esp32s3_data.get("cam_ip") if self.esp32s3_data else None
@@ -389,6 +404,9 @@ class DualDataFusionEngine:
                 "neck_angle": neck_angle,
                 "shoulder_slope": shoulder_slope,
                 "person_detected": person_detected,
+                "is_slouching": is_slouching,
+                "slouch_label": slouch_label,
+                "visual_status": visual_status,
                 "ai_fps": ai_fps,
                 "cam_ip": cam_ip,
                 "cam_stream": cam_stream,
@@ -404,7 +422,8 @@ class DualDataFusionEngine:
                     "esp12e_age_ms": round((now - self.esp12e_rx_time) * 1000, 1),
                     "esp32s3_age_ms": round((now - self.esp32s3_rx_time) * 1000, 1),
                     "vision_live": vision_live,
-                    "neck_angle": neck_angle
+                    "neck_angle": neck_angle,
+                    "is_slouching": is_slouching
                 }
             }
 
@@ -412,7 +431,7 @@ class DualDataFusionEngine:
             # PARTIAL HARDWARE: ESP-12E Only
             raw_pitch = self.esp12e_data.get("pitch")
             _, cal_pitch = self.apply_calibration(None, raw_pitch)
-            status = compute_ergonomic_status(None, cal_pitch)
+            status = compute_ergonomic_status(None, cal_pitch, neck_angle=neck_angle, is_slouching=is_slouching)
 
             return {
                 "type": "telemetry",
@@ -423,7 +442,13 @@ class DualDataFusionEngine:
                 "pitch": cal_pitch,
                 "raw_distance": None,
                 "raw_pitch": raw_pitch,
-                "ai_fps": 0.0,
+                "neck_angle": neck_angle,
+                "shoulder_slope": shoulder_slope,
+                "person_detected": person_detected,
+                "is_slouching": is_slouching,
+                "slouch_label": slouch_label,
+                "visual_status": visual_status,
+                "ai_fps": vision_fps,
                 "timestamp": now_ms,
                 "device": f"Single-Node (Back: ESP-12E @ {self.esp12e_port} | Desk: Waiting...)",
                 "fusion": {
@@ -440,9 +465,9 @@ class DualDataFusionEngine:
         elif esp32s3_live and not esp12e_live:
             # PARTIAL HARDWARE: ESP32-S3 Only
             raw_dist = self.esp32s3_data.get("distance")
-            ai_fps = self.esp32s3_data.get("ai_fps") or 30.0
+            ai_fps = vision_fps if vision_live and vision_fps > 0 else (self.esp32s3_data.get("ai_fps") or 30.0)
             cal_dist, _ = self.apply_calibration(raw_dist, None)
-            status = compute_ergonomic_status(cal_dist, None)
+            status = compute_ergonomic_status(cal_dist, None, neck_angle=neck_angle, is_slouching=is_slouching)
 
             cam_ip = self.esp32s3_data.get("cam_ip") if self.esp32s3_data else None
             cam_stream = self.esp32s3_data.get("cam_stream") if self.esp32s3_data else None
@@ -457,6 +482,12 @@ class DualDataFusionEngine:
                 "pitch": None,
                 "raw_distance": raw_dist,
                 "raw_pitch": None,
+                "neck_angle": neck_angle,
+                "shoulder_slope": shoulder_slope,
+                "person_detected": person_detected,
+                "is_slouching": is_slouching,
+                "slouch_label": slouch_label,
+                "visual_status": visual_status,
                 "ai_fps": ai_fps,
                 "cam_ip": cam_ip,
                 "cam_stream": cam_stream,
