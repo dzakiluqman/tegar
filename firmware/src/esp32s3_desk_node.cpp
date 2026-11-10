@@ -30,6 +30,17 @@
 #include "soc/soc.h"
 #include "soc/rtc_cntl_reg.h"
 
+// Completely override ESP-IDF brownout initialization
+// This prevents brownout.c.obj from libesp_hw_support.a from ever being linked,
+// stopping rtc_brownout_isr_handler from triggering the software BOD reboot!
+extern "C" void esp_brownout_init(void) {
+  WRITE_PERI_REG(RTC_CNTL_BROWN_OUT_REG, 0);
+}
+
+extern "C" void esp_brownout_disable(void) {
+  WRITE_PERI_REG(RTC_CNTL_BROWN_OUT_REG, 0);
+}
+
 // ============================================================================
 // ESP-NOW Wearable Node Ingestion Struct & State
 // ============================================================================
@@ -60,10 +71,19 @@ void onEspNowRecv(const uint8_t *mac, const uint8_t *incomingData, int len) {
 }
 
 // ============================================================================
-// Wi-Fi Configuration
+// Wi-Fi Multi-Network Configuration
 // ============================================================================
-const char* WIFI_SSID = "DESKTOP-RNLHTQJ 1120";
-const char* WIFI_PASS = "5Y3:m449";
+struct WifiCredential {
+  const char* ssid;
+  const char* pass;
+};
+
+const WifiCredential KNOWN_NETWORKS[] = {
+  {"Waroeng Kemboelan", "kembulanwae"},
+  {"DESKTOP-HFO5QOR 3636", "33907Wz{"}
+};
+const int NUM_NETWORKS = 2;
+int currentNetworkIndex = 0;
 
 const char* AP_SSID = "TEGAR-CAM";
 const char* AP_PASS = "tegar12345";
@@ -95,13 +115,62 @@ const char* AP_PASS = "tegar12345";
 const int PIN_TRIG = 41;
 const int PIN_ECHO = 42;
 
-const int PIN_LED_RED = 1;
-const int PIN_LED_YEL = 2;
-const int PIN_LED_GRN = 3;
-const int PIN_BUZZER  = 47;
+// Dual-Header Traffic Light Pins (Both Left Header Option A & Right Header Option B)
+// Option B (Right Header): Pin 10 = GPIO 38 (Red), Pin 9 = GPIO 39 (Yel), Pin 8 = GPIO 40 (Grn)
+// Option A (Left Header):  Pin 14 = GPIO 1 (Red),  Pin 13 = GPIO 2 (Yel),  Pin 12 = GPIO 3 (Grn)
+const int PIN_LED_RED_L  = 1;
+const int PIN_LED_RED_R  = 38;
+const int PIN_LED_YEL_L  = 2;
+const int PIN_LED_YEL_R  = 39;
+const int PIN_LED_GRN_L  = 3;
+const int PIN_LED_GRN_R  = 40;
 
-#define BUZZ_ON  HIGH
-#define BUZZ_OFF LOW
+bool ledInverted = false; // false = Common Cathode (Active-HIGH); true = Common Anode (Active-LOW)
+
+inline uint8_t getLedVal(uint8_t req) {
+  if (ledInverted) {
+    return (req == HIGH) ? LOW : HIGH;
+  }
+  return req;
+}
+
+inline void setRedLed(uint8_t state) {
+  digitalWrite(PIN_LED_RED_L, getLedVal(state));
+  digitalWrite(PIN_LED_RED_R, getLedVal(state));
+}
+
+inline void setYelLed(uint8_t state) {
+  digitalWrite(PIN_LED_YEL_L, getLedVal(state));
+  digitalWrite(PIN_LED_YEL_R, getLedVal(state));
+}
+
+inline void setGreenLed(uint8_t state) {
+  digitalWrite(PIN_LED_GRN_L, getLedVal(state));
+  digitalWrite(PIN_LED_GRN_R, getLedVal(state));
+}
+
+// Multi-pin buzzer mirroring (Dedicated buzzer pins: GPIO 47, 21, 14)
+const int BUZZER_PINS[] = {47, 21, 14};
+const int NUM_BUZZER_PINS = 3;
+
+bool buzzInverted = true; // Default: true for standard Active-LOW buzzer modules (PNP driven)
+
+// High-Impedance (Tri-State) Buzzer Controller
+// When OFF, sets pin to INPUT (High-Z) to eliminate the 1.7V leakage current that causes humming!
+void setBuzzerState(bool turnOn) {
+  for (int i = 0; i < NUM_BUZZER_PINS; i++) {
+    int p = BUZZER_PINS[i];
+    if (turnOn) {
+      pinMode(p, OUTPUT);
+      digitalWrite(p, buzzInverted ? LOW : HIGH);
+    } else {
+      digitalWrite(p, buzzInverted ? HIGH : LOW);
+      pinMode(p, INPUT); // Floating High-Z cuts leakage current to 0 uA
+    }
+  }
+}
+
+unsigned long manualOverrideUntil = 0;
 
 const unsigned long STREAM_INTERVAL_MS = 50;  // 20 Hz serial telemetry
 const unsigned long BUZZ_PULSE_MS      = 150; // Beep pulse for WASPADA
@@ -110,9 +179,10 @@ unsigned long lastStreamMillis = 0;
 unsigned long lastBuzzToggle   = 0;
 bool buzzToggleState = false;
 
-// Ultrasonic distance filter
-float filteredDistance = 50.0;
+// Ultrasonic distance filter with zero-phantom memory & spike debounce
+float filteredDistance = 999.0;
 int timeoutCount = 0;
+int validConsecutiveCount = 0;
 
 // Current actuator state (controlled by backend fused posture status)
 String currentStatus = "STANDBY";
@@ -170,7 +240,9 @@ static esp_err_t stream_handler(httpd_req_t *req) {
       Serial.printf("[ESP32S3] stream: client disconnected (res=%d)\n", res);
       break;
     }
-    vTaskDelay(pdMS_TO_TICKS(1));
+    // Controlled frame pacing (~22-25 FPS) prevents WiFi lwIP socket buffer overflow (res=45062)
+    // and ensures ESP-NOW 2.4 GHz packets from ESP-12E retain RF airtime without collision!
+    vTaskDelay(pdMS_TO_TICKS(35));
   }
   return res;
 }
@@ -203,8 +275,8 @@ void startCameraServer() {
   config.stack_size = 8192;
   config.max_open_sockets = 4;
   config.lru_purge_enable = true;
-  config.send_wait_timeout = 4;
-  config.recv_wait_timeout = 4;
+  config.send_wait_timeout = 8;
+  config.recv_wait_timeout = 8;
 
   httpd_uri_t stream_uri = {
     .uri       = "/stream",
@@ -254,7 +326,7 @@ bool initCamera() {
   config.xclk_freq_hz = 20000000;
   config.pixel_format = PIXFORMAT_JPEG;
   config.frame_size = FRAMESIZE_QVGA; // 320x240 for high framerate & stability
-  config.jpeg_quality = 12;
+  config.jpeg_quality = 14;
   config.fb_count = 2;
   config.grab_mode = CAMERA_GRAB_LATEST;
 
@@ -276,8 +348,8 @@ bool initCamera() {
 
   sensor_t * s = esp_camera_sensor_get();
   if (s != NULL) {
-    s->set_vflip(s, 1);   // 1 = Flip vertical (fixes upside-down orientation for OV5640!)
-    s->set_hmirror(s, 1); // 1 = Mirror horizontal (natural orientation)
+    s->set_vflip(s, 1);   // 1 = Flip vertical (fixes upside-down orientation!)
+    s->set_hmirror(s, 1); // 1 = Mirroring horizontal natural
   }
   Serial.println("[ESP32S3] On-board OV2640/OV3660 Camera initialized.");
   return true;
@@ -293,78 +365,111 @@ float readDistanceCM() {
   delayMicroseconds(10);
   digitalWrite(PIN_TRIG, LOW);
 
-  long duration = pulseIn(PIN_ECHO, HIGH, 12000); // 12ms timeout (~200cm max, prevents CPU starvation)
+  // 25ms timeout allows clean acoustic flight up to ~400 cm without false clipping
+  long duration = pulseIn(PIN_ECHO, HIGH, 10000); // 10ms timeout (~170 cm max range, avoids starving WiFi/lwIP)
   if (duration <= 0) {
     timeoutCount++;
-    return (timeoutCount < 2) ? filteredDistance : 999.0;
+    validConsecutiveCount = 0;
+    // When out of range for >= 2 cycles, definitively clean filteredDistance to 999.0
+    if (timeoutCount >= 2) {
+      filteredDistance = 999.0;
+    }
+    return filteredDistance;
   }
 
-  timeoutCount = 0;
-  float d = duration * 0.0343 / 2.0;
+  float d = duration * 0.0343f / 2.0f;
 
-  if (d >= 2.0 && d <= 250.0) {
-    // Instant snap for rapid movements to eliminate all lag
-    if (abs(d - filteredDistance) > 8.0) {
-      filteredDistance = d;
+  if (d >= 2.0f && d <= 250.0f) {
+    timeoutCount = 0;
+    validConsecutiveCount++;
+
+    // If previously in out-of-range state (999.0), require at least 2 consecutive valid readings
+    // to reject any single stray electrical motor spike or acoustic glitch
+    if (filteredDistance >= 990.0f) {
+      if (validConsecutiveCount >= 2) {
+        filteredDistance = d;
+      }
     } else {
-      filteredDistance = (filteredDistance * 0.7) + (d * 0.3);
+      // Rapid responsiveness with smooth exponential filter
+      if (abs(d - filteredDistance) > 10.0f) {
+        filteredDistance = d;
+      } else {
+        filteredDistance = (filteredDistance * 0.6f) + (d * 0.4f);
+      }
+    }
+  } else {
+    // Distance out of valid physical range (>250cm or <2cm)
+    timeoutCount++;
+    validConsecutiveCount = 0;
+    if (timeoutCount >= 2) {
+      filteredDistance = 999.0;
     }
   }
+
   return filteredDistance;
 }
 
 void updateActuators(const String &status) {
-  unsigned long now = millis();
-
   if (status == "BAHAYA" || status == "DANGER") {
-    digitalWrite(PIN_LED_RED, HIGH);
-    digitalWrite(PIN_LED_YEL, LOW);
-    digitalWrite(PIN_LED_GRN, LOW);
-    digitalWrite(PIN_BUZZER,  BUZZ_ON);
+    setRedLed(HIGH);
+    setYelLed(LOW);
+    setGreenLed(LOW);
+    setBuzzerState(true); // Active Buzzer sounds on BAHAYA
 
   } else if (status == "WASPADA" || status == "WARNING") {
-    digitalWrite(PIN_LED_RED, LOW);
-    digitalWrite(PIN_LED_YEL, HIGH);
-    digitalWrite(PIN_LED_GRN, LOW);
-
-    if (now - lastBuzzToggle >= BUZZ_PULSE_MS) {
-      lastBuzzToggle = now;
-      buzzToggleState = !buzzToggleState;
-      digitalWrite(PIN_BUZZER, buzzToggleState ? BUZZ_ON : BUZZ_OFF);
-    }
+    setRedLed(LOW);
+    setYelLed(HIGH);
+    setGreenLed(LOW);
+    // Denyut ritmis: beep 120ms ON, 380ms OFF (siklus 500ms)
+    unsigned long cycle = millis() % 500;
+    setBuzzerState(cycle < 120);
 
   } else if (status == "AMAN" || status == "SAFE") {
-    digitalWrite(PIN_LED_RED, LOW);
-    digitalWrite(PIN_LED_YEL, LOW);
-    digitalWrite(PIN_LED_GRN, HIGH);
-    digitalWrite(PIN_BUZZER,  BUZZ_OFF);
+    setRedLed(LOW);
+    setYelLed(LOW);
+    setGreenLed(HIGH);
+    setBuzzerState(false);
 
   } else {
     // STANDBY
-    digitalWrite(PIN_LED_RED, LOW);
-    digitalWrite(PIN_LED_YEL, LOW);
-    digitalWrite(PIN_LED_GRN, LOW);
-    digitalWrite(PIN_BUZZER,  BUZZ_OFF);
+    setRedLed(LOW);
+    setYelLed(LOW);
+    setGreenLed(LOW);
+    setBuzzerState(false);
   }
 }
 
 static String cmdBuffer = "";
 
 void runActuatorDiagnostic() {
-  Serial.println("[ESP32S3] *** DIAGNOSTIC: Testing Actuators ***");
-  digitalWrite(PIN_LED_RED, HIGH);
-  delay(150);
-  digitalWrite(PIN_LED_RED, LOW);
-  digitalWrite(PIN_LED_YEL, HIGH);
-  delay(150);
-  digitalWrite(PIN_LED_YEL, LOW);
-  digitalWrite(PIN_LED_GRN, HIGH);
-  delay(150);
-  digitalWrite(PIN_LED_GRN, LOW);
-  digitalWrite(PIN_BUZZER, BUZZ_ON);
-  delay(100);
-  digitalWrite(PIN_BUZZER, BUZZ_OFF);
-  Serial.println("[ESP32S3] *** DIAGNOSTIC: Actuator Test Completed ***");
+  manualOverrideUntil = millis() + 4500;
+  Serial.println("[ESP32S3] *** DIAGNOSTIC: Testing Dual-Header Traffic Light & Buzzer ***");
+  Serial.println("[ESP32S3] 1/3 RED LED (Option B: GPIO 38 | Option A: GPIO 1) + Buzzer ON...");
+  setRedLed(HIGH);
+  setYelLed(LOW);
+  setGreenLed(LOW);
+  setBuzzerState(true);
+  delay(300);
+  setBuzzerState(false);
+  delay(300);
+
+  Serial.println("[ESP32S3] 2/3 YELLOW LED (Option B: GPIO 39 | Option A: GPIO 2) ON...");
+  setRedLed(LOW);
+  setYelLed(HIGH);
+  setGreenLed(LOW);
+  delay(600);
+
+  Serial.println("[ESP32S3] 3/3 GREEN LED (Option B: GPIO 40 | Option A: GPIO 3) ON...");
+  setRedLed(LOW);
+  setYelLed(LOW);
+  setGreenLed(HIGH);
+  delay(600);
+
+  setRedLed(LOW);
+  setYelLed(LOW);
+  setGreenLed(LOW);
+  setBuzzerState(false);
+  Serial.println("[ESP32S3] *** DIAGNOSTIC: Traffic Light & Buzzer Test Completed ***");
 }
 
 void processIncomingCommands() {
@@ -375,7 +480,7 @@ void processIncomingCommands() {
       if (cmdBuffer.startsWith("STATUS:")) {
         currentStatus = cmdBuffer.substring(7);
         currentStatus.toUpperCase();
-      } else if (cmdBuffer.equalsIgnoreCase("CMD:TEST_ACTUATORS") || cmdBuffer.equalsIgnoreCase("CMD:TEST")) {
+      } else if (cmdBuffer.equalsIgnoreCase("CMD:TEST_ACTUATORS") || cmdBuffer.equalsIgnoreCase("CMD:TEST") || cmdBuffer.equalsIgnoreCase("CMD:STROBE")) {
         runActuatorDiagnostic();
       } else if (cmdBuffer.startsWith("CMD:")) {
         int eqIdx = cmdBuffer.indexOf('=');
@@ -385,8 +490,39 @@ void processIncomingCommands() {
           if (key.equalsIgnoreCase("STATUS")) {
             currentStatus = val;
             currentStatus.toUpperCase();
+          } else if (key.equalsIgnoreCase("LED_RED")) {
+            manualOverrideUntil = millis() + 4000;
+            setRedLed((val == "1" || val.equalsIgnoreCase("ON")) ? HIGH : LOW);
+            Serial.printf("[ESP32S3] Manual RED LED: %s\n", val.c_str());
+          } else if (key.equalsIgnoreCase("LED_YEL")) {
+            manualOverrideUntil = millis() + 4000;
+            setYelLed((val == "1" || val.equalsIgnoreCase("ON")) ? HIGH : LOW);
+            Serial.printf("[ESP32S3] Manual YELLOW LED: %s\n", val.c_str());
+          } else if (key.equalsIgnoreCase("LED_GRN")) {
+            manualOverrideUntil = millis() + 4000;
+            setGreenLed((val == "1" || val.equalsIgnoreCase("ON")) ? HIGH : LOW);
+            Serial.printf("[ESP32S3] Manual GREEN LED: %s\n", val.c_str());
+          } else if (key.equalsIgnoreCase("LED_POLARITY")) {
+            ledInverted = val.equalsIgnoreCase("INVERT") || val.equalsIgnoreCase("ANODE");
+            Serial.printf("[ESP32S3] LED Polarity set to: %s\n", ledInverted ? "INVERTED (Common Anode)" : "NORMAL (Common Cathode)");
           } else if (key.equalsIgnoreCase("BUZZER")) {
-            digitalWrite(PIN_BUZZER, val.equalsIgnoreCase("ON") ? BUZZ_ON : BUZZ_OFF);
+            setBuzzerState(val.equalsIgnoreCase("ON") || val == "1");
+            Serial.printf("[ESP32S3] Manual BUZZER: %s\n", val.c_str());
+          } else if (key.equalsIgnoreCase("BUZZ_POLARITY")) {
+            buzzInverted = val.equalsIgnoreCase("INVERT");
+            Serial.printf("[ESP32S3] Buzzer polarity set to: %s\n", buzzInverted ? "INVERTED (Active-Low)" : "NORMAL (Active-High)");
+          } else if (key.equalsIgnoreCase("VFLIP")) {
+            sensor_t * cs = esp_camera_sensor_get();
+            if (cs != NULL) {
+              cs->set_vflip(cs, val.toInt());
+              Serial.printf("[ESP32S3] Camera vflip set to %d\n", val.toInt());
+            }
+          } else if (key.equalsIgnoreCase("HMIRROR")) {
+            sensor_t * cs = esp_camera_sensor_get();
+            if (cs != NULL) {
+              cs->set_hmirror(cs, val.toInt());
+              Serial.printf("[ESP32S3] Camera hmirror set to %d\n", val.toInt());
+            }
           }
         }
       }
@@ -410,20 +546,26 @@ void maintainWiFi() {
       if (!wifiConnected) {
         wifiConnected = true;
         camIp = WiFi.localIP().toString();
-        Serial.printf("\n[ESP32S3] WiFi Connected to Hotspot! IP: %s\n", camIp.c_str());
+        Serial.printf("\n[ESP32S3] WiFi Connected to '%s'! IP: %s\n", KNOWN_NETWORKS[currentNetworkIndex].ssid, camIp.c_str());
+        if (cameraInitialized && stream_httpd == NULL) {
+          startCameraServer();
+        }
       }
     } else {
       if (wifiConnected) {
         wifiConnected = false;
         camIp = "";
-        Serial.println("[ESP32S3] WiFi disconnected from Hotspot.");
+        Serial.println("[ESP32S3] WiFi disconnected.");
       }
-      // Auto-reconnect every 5 seconds until connected!
+      // Auto-reconnect cycling through known networks every 5 seconds until connected!
       if (now - lastReconnectAttempt >= 5000) {
         lastReconnectAttempt = now;
-        Serial.printf("[ESP32S3] Auto-reconnecting WiFi to '%s'...\n", WIFI_SSID);
+        currentNetworkIndex = (currentNetworkIndex + 1) % NUM_NETWORKS;
+        const char* targetSsid = KNOWN_NETWORKS[currentNetworkIndex].ssid;
+        const char* targetPass = KNOWN_NETWORKS[currentNetworkIndex].pass;
+        Serial.printf("[ESP32S3] Auto-reconnecting WiFi to '%s'...\n", targetSsid);
         WiFi.disconnect();
-        WiFi.begin(WIFI_SSID, WIFI_PASS);
+        WiFi.begin(targetSsid, targetPass);
       }
     }
   }
@@ -443,42 +585,57 @@ void setup() {
   pinMode(PIN_TRIG, OUTPUT);
   pinMode(PIN_ECHO, INPUT);
 
-  // Actuator Pins (Tri-Color LEDs: GPIO 1, 2, 3 | Active Buzzer: GPIO 47)
-  pinMode(PIN_LED_RED, OUTPUT);
-  pinMode(PIN_LED_YEL, OUTPUT);
-  pinMode(PIN_LED_GRN, OUTPUT);
-  pinMode(PIN_BUZZER,  OUTPUT);
+  // Actuator Pins (Dual-Header Traffic Light LEDs & Buzzer)
+  setRedLed(LOW);
+  setYelLed(LOW);
+  setGreenLed(LOW);
+  setBuzzerState(false);
+  pinMode(PIN_LED_RED_L, OUTPUT);
+  pinMode(PIN_LED_RED_R, OUTPUT);
+  pinMode(PIN_LED_YEL_L, OUTPUT);
+  pinMode(PIN_LED_YEL_R, OUTPUT);
+  pinMode(PIN_LED_GRN_L, OUTPUT);
+  pinMode(PIN_LED_GRN_R, OUTPUT);
+  setBuzzerState(false);
 
-  // Power-On Self-Test (POST): Visual & Audio Confirmation
-  digitalWrite(PIN_LED_RED, HIGH);
-  delay(120);
-  digitalWrite(PIN_LED_RED, LOW);
-  digitalWrite(PIN_LED_YEL, HIGH);
-  delay(120);
-  digitalWrite(PIN_LED_YEL, LOW);
-  digitalWrite(PIN_LED_GRN, HIGH);
-  delay(120);
-  digitalWrite(PIN_LED_GRN, LOW);
-  digitalWrite(PIN_BUZZER,  BUZZ_ON);
+  // Power-On Self-Test (POST): Visual Confirmation
+  Serial.println("[ESP32S3] *** POWER-ON SELF-TEST: TRAFFIC LIGHT ***");
+  Serial.println("[ESP32S3] [POST 1/3] RED LED (GPIO 1) ON...");
+  setRedLed(HIGH);
+  delay(200);
+  setRedLed(LOW);
+
+  Serial.println("[ESP32S3] [POST 2/3] YELLOW LED (GPIO 2) ON...");
+  setYelLed(HIGH);
+  delay(200);
+  setYelLed(LOW);
+
+  Serial.println("[ESP32S3] [POST 3/3] GREEN LED (GPIO 40 & 3) ON...");
+  setGreenLed(HIGH);
+  delay(200);
+  setGreenLed(LOW);
+
+  // Power-On Self-Test (POST): Audible Confirmation for Buzzer
+  Serial.println("[ESP32S3] [POST BUZZER] Testing Active Buzzer Chirp...");
+  setBuzzerState(true);
   delay(80);
-  digitalWrite(PIN_BUZZER,  BUZZ_OFF);
+  setBuzzerState(false);
 
-  // 2. Wi-Fi Configuration with Inrush Current Limiting
-  Serial.printf("[ESP32S3] Starting SoftAP '%s' and connecting to '%s'...\n", AP_SSID, WIFI_SSID);
+  Serial.println("[ESP32S3] *** POST COMPLETED ***");
+
+  // 2. Wi-Fi Configuration: Robust High-Power Station Mode (Dedicated to Host Link)
+  const char* initialSsid = KNOWN_NETWORKS[0].ssid;
+  const char* initialPass = KNOWN_NETWORKS[0].pass;
+  Serial.printf("[ESP32S3] Connecting Wi-Fi to '%s'...\n", initialSsid);
   WiFi.persistent(false);
-  WiFi.mode(WIFI_AP_STA);
+  WiFi.mode(WIFI_STA);
 
-  // Crucial: Set TX power immediately AFTER Wi-Fi mode initialization to 11 dBm (cuts peak current from 450mA to ~160mA)
-  WiFi.setTxPower(WIFI_POWER_11dBm);
-  // Re-assert BOD disable in case Wi-Fi HAL driver re-enabled it
+  // Full 19.5 dBm RF power for robust streaming without dropped frames
+  WiFi.setTxPower(WIFI_POWER_19_5dBm);
   WRITE_PERI_REG(RTC_CNTL_BROWN_OUT_REG, 0);
+  WiFi.setSleep(false);
 
-  delay(150);
-  bool apStarted = WiFi.softAP(AP_SSID, AP_PASS, 1, 0, 4);
-  Serial.printf("[ESP32S3] SoftAP started: %s, AP IP: %s\n", apStarted ? "YES" : "NO", WiFi.softAPIP().toString().c_str());
-
-  delay(150);
-  WiFi.begin(WIFI_SSID, WIFI_PASS);
+  WiFi.begin(initialSsid, initialPass);
   WiFi.setAutoReconnect(true);
 
   // Initialize ESP-NOW Receiver for Wearable Node (ESP-12E)
@@ -526,26 +683,35 @@ void loop() {
   if (now - lastStreamMillis >= STREAM_INTERVAL_MS) {
     lastStreamMillis = now;
 
-    // Read distance only at the telemetry rate (prevents CPU starvation from pulseIn)
-    float dist = readDistanceCM();
+    // Read distance at 10 Hz (100ms) to ensure lwIP WiFi stack and Camera DMA have 90%+ idle time
+    static unsigned long lastDistSample = 0;
+    static float cachedDist = 999.0f;
+    if (now - lastDistSample >= 100) {
+      lastDistSample = now;
+      cachedDist = readDistanceCM();
+    }
+    float dist = cachedDist;
     bool esp12eLive = (now - lastEsp12eRx < 3000) && (lastEsp12eRx > 0);
     float chipTemp = temperatureRead();
 
-    // Autonomous Local Actuator Logic:
-    // If backend has not sent status or status is STANDBY, calculate status directly from distance & remote pitch!
-    String activeStatus = currentStatus;
-    if (activeStatus == "STANDBY" || activeStatus == "") {
-      if ((dist > 0 && dist < 15.0) || (esp12eLive && remotePitch > 25.0)) {
-        activeStatus = "BAHAYA";
-      } else if ((dist >= 15.0 && dist <= 45.0) || (esp12eLive && remotePitch > 10.0)) {
-        activeStatus = "WASPADA";
-      } else if (dist > 45.0 || dist == 999.0) {
-        activeStatus = "AMAN";
-      }
+    // Local Autonomous Safety Priority (Synced with Frontend: Bahaya 0-25cm, Waspada 25-45cm, Aman >45cm):
+    String activeStatus = "AMAN";
+    if (dist > 0 && dist < 25.0) {
+      activeStatus = "BAHAYA"; // Immediate danger close (0 - 25cm)
+    } else if (esp12eLive && remotePitch > 25.0) {
+      activeStatus = "BAHAYA"; // Immediate spine slouching (>25 deg)
+    } else if (dist >= 25.0 && dist <= 45.0) {
+      activeStatus = "WASPADA"; // Warning distance (25 - 45cm)
+    } else if (esp12eLive && remotePitch > 10.0) {
+      activeStatus = "WASPADA"; // Warning pitch (10 - 25 deg)
+    } else if (currentStatus != "" && currentStatus != "STANDBY") {
+      activeStatus = currentStatus; // Sinergi status backend jika sensor lokal aman
     }
 
-    // Update physical LEDs & Buzzer
-    updateActuators(activeStatus);
+    // Update physical LEDs (paused during manual test override)
+    if (millis() > manualOverrideUntil) {
+      updateActuators(activeStatus);
+    }
 
     StaticJsonDocument<340> doc;
     doc["node"]          = "esp32s3";

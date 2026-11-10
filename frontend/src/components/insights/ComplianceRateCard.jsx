@@ -29,10 +29,10 @@ export default function ComplianceRateCard({
   const warnPct = total > 0 ? Number(((warnCount / total) * 100).toFixed(1)) : 0.0;
   const dangerPct = total > 0 ? Number(((dangerCount / total) * 100).toFixed(1)) : 0.0;
 
-  // Estimated real duration (~1.8 seconds per batch log point)
-  const safeTime = formatDuration(safeCount * 1.8);
-  const warnTime = formatDuration(warnCount * 1.8);
-  const dangerTime = formatDuration(dangerCount * 1.8);
+  // Estimated real duration (5.0 seconds per aggregated telemetry point)
+  const safeTime = formatDuration(safeCount * 5.0);
+  const warnTime = formatDuration(warnCount * 5.0);
+  const dangerTime = formatDuration(dangerCount * 5.0);
 
   // Arc calculation for radius 68
   const radius = 68;

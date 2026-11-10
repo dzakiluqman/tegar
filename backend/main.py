@@ -8,9 +8,12 @@ import uuid
 import asyncio
 import logging
 import socket
-from datetime import datetime, timezone
+from datetime import datetime, timezone, timedelta
 from typing import List, Optional, Dict, Any, Tuple
 from contextlib import asynccontextmanager
+
+# Official Western Indonesia Time (WIB / UTC+7)
+WIB = timezone(timedelta(hours=7))
 
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect, HTTPException
 from fastapi.responses import StreamingResponse
@@ -53,8 +56,8 @@ load_dotenv()
 logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(message)s")
 logger = logging.getLogger("tegar_backend")
 
-SUPABASE_URL = os.getenv("SUPABASE_URL", "")
-SUPABASE_ANON_KEY = os.getenv("SUPABASE_ANON_KEY", "")
+SUPABASE_URL = os.getenv("SUPABASE_URL") or os.getenv("VITE_SUPABASE_URL", "")
+SUPABASE_ANON_KEY = os.getenv("SUPABASE_ANON_KEY") or os.getenv("VITE_SUPABASE_ANON_KEY", "")
 
 # Initialize Supabase client if configured
 supabase_client: Optional[Client] = None
@@ -480,8 +483,8 @@ class DualHardwareManager:
         def _open():
             s = serial.Serial(port, baud, timeout=0.01)
             try:
-                s.dtr = True
-                s.rts = True
+                s.dtr = False
+                s.rts = False
             except Exception:
                 pass
             s.reset_input_buffer()
@@ -493,11 +496,19 @@ class DualHardwareManager:
             return None
 
     def write_actuator_feedback(self, status: str):
-        """Sends posture status command to ESP32-S3 to control LEDs (GPIO 4/5/6) and Buzzer (GPIO 7)."""
+        """Sends posture status command to ESP32-S3 (Traffic Light) and ESP-12E (Wearable Buzzer)."""
         if self.esp32s3_ser and self.esp32s3_ser.is_open:
             try:
                 cmd = f"STATUS:{status}\n"
                 self.esp32s3_ser.write(cmd.encode("utf-8"))
+            except Exception:
+                pass
+
+        # Also broadcast status via UDP to ESP-12E Wearable Node for spine buzzer
+        if hasattr(self, "udp_sock") and hasattr(self, "esp12e_addr") and self.esp12e_addr:
+            try:
+                udp_cmd = f"STATUS:{status}\n".encode("utf-8")
+                self.udp_sock.sendto(udp_cmd, self.esp12e_addr)
             except Exception:
                 pass
 
@@ -813,6 +824,9 @@ async def pnp_hardware_watcher_loop():
                             lines = buf_s3.split("\n")
                             buf_s3 = lines[-1]
                             for l in reversed(lines[:-1]):
+                                l_str = l.strip()
+                                if l_str.startswith("[ESP32S3"):
+                                    logger.info(f"📟 {l_str}")
                                 parsed = parse_multi_node_frame(l)
                                 if parsed:
                                     if parsed.get("distance") is not None and parsed.get("pitch") is not None:
@@ -892,6 +906,7 @@ async def udp_telemetry_listener_loop():
     try:
         sock.bind(("0.0.0.0", 8888))
         sock.setblocking(False)
+        hw_manager.udp_sock = sock
         logger.info("✨ [UDP] Wearable Spine Node UDP listener active on port 8888.")
     except Exception as bind_err:
         logger.warning(f"⚠️ [UDP] Could not bind port 8888: {bind_err}")
@@ -900,6 +915,7 @@ async def udp_telemetry_listener_loop():
     while True:
         try:
             data, addr = await loop.sock_recvfrom(sock, 1024)
+            hw_manager.esp12e_addr = addr
             line = data.decode("utf-8", errors="ignore").strip()
             parsed = parse_multi_node_frame(line)
             if parsed and parsed.get("pitch") is not None:
@@ -936,9 +952,12 @@ async def history_sampler_loop():
             await asyncio.sleep(1.0)
 
 async def supabase_batch_sync_loop():
-    """Throttled batch ingestion to Supabase public.telemetry_logs (3.0s downsampled window)."""
+    """Throttled downsampled sync to Supabase (5.0s window, standalone fallback)."""
     while True:
-        await asyncio.sleep(3.0)
+        await asyncio.sleep(5.0)
+        # If active frontend clients are connected, frontend handles the 5.0s average insert to avoid duplicates!
+        if len(manager.active_connections) > 0:
+            continue
         if not supabase_client or not manager.active_session_id:
             continue
         try:
@@ -947,10 +966,11 @@ async def supabase_batch_sync_loop():
             if cur.get("mode") in ("HARDWARE", "HARDWARE_PARTIAL") and (cur.get("distance") is not None or cur.get("pitch") is not None):
                 supabase_client.table("telemetry_logs").insert({
                     "session_id": manager.active_session_id,
-                    "distance": cur.get("distance"),
-                    "pitch": cur.get("pitch"),
+                    "distance": round(float(cur.get("distance")), 1),
+                    "pitch": round(float(cur.get("pitch")), 1),
                     "postur_status": cur.get("status", "AMAN"),
-                    "ai_fps": cur.get("ai_fps", 30.0)
+                    "ai_fps": round(float(cur.get("ai_fps", 30.0)), 1),
+                    "created_at": datetime.now(WIB).isoformat()
                 }).execute()
         except Exception as db_sync_err:
             logger.debug(f"Supabase batch sync notice: {db_sync_err}")
@@ -1093,6 +1113,108 @@ async def set_actuator_status(req: Dict[str, str]):
     hw_manager.last_status_sent = st
     return {"status": "ok", "applied_status": st}
 
+@app.post("/api/actuators/polarity")
+async def set_buzzer_polarity(req: Dict[str, str]):
+    """Sets active buzzer polarity to INVERT (Active-Low) or NORMAL (Active-High)."""
+    polarity = req.get("polarity", "NORMAL").upper()
+    if hw_manager.esp32s3_ser and hw_manager.esp32s3_ser.is_open:
+        try:
+            cmd = f"CMD:BUZZ_POLARITY={polarity}\n"
+            hw_manager.esp32s3_ser.write(cmd.encode("utf-8"))
+            return {"status": "ok", "polarity": polarity, "message": f"Buzzer polarity set to {polarity}"}
+        except Exception as e:
+            return {"status": "error", "message": str(e)}
+    return {"status": "error", "message": "ESP32-S3 not connected via serial"}
+
+@app.post("/api/actuators/led-polarity")
+async def set_led_polarity(req: Dict[str, str]):
+    """Sets Traffic Light LED polarity: NORMAL (Common Cathode / Active-High) or INVERT (Common Anode / Active-Low)."""
+    polarity = req.get("polarity", "NORMAL").upper()
+    if hw_manager.esp32s3_ser and hw_manager.esp32s3_ser.is_open:
+        try:
+            cmd = f"CMD:LED_POLARITY={polarity}\n"
+            hw_manager.esp32s3_ser.write(cmd.encode("utf-8"))
+            return {"status": "ok", "polarity": polarity, "message": f"LED polarity set to {polarity}"}
+        except Exception as e:
+            return {"status": "error", "message": str(e)}
+    return {"status": "error", "message": "ESP32-S3 not connected via serial"}
+
+@app.post("/api/actuators/pin")
+async def test_single_pin(req: Dict[str, Any]):
+    """Manually drives a specific actuator pin: pin='red'|'yel'|'grn'|'buzzer', state=1|0."""
+    pin = req.get("pin", "").lower()
+    state = 1 if req.get("state") in (1, "1", True, "on") else 0
+    cmd_map = {
+        "red": f"CMD:LED_RED={state}\n",
+        "yel": f"CMD:LED_YEL={state}\n",
+        "grn": f"CMD:LED_GRN={state}\n",
+        "buzzer": f"CMD:BUZZER={'ON' if state else 'OFF'}\n",
+    }
+    cmd = cmd_map.get(pin)
+    if not cmd:
+        return {"status": "error", "message": f"Unknown pin '{pin}', choose from: red, yel, grn, buzzer"}
+
+    dispatched = []
+    # If buzzer, dispatch to ESP-12E Wearable Spine Node via UDP
+    if pin == "buzzer":
+        if hasattr(hw_manager, "udp_sock") and hasattr(hw_manager, "esp12e_addr") and hw_manager.esp12e_addr:
+            try:
+                udp_cmd = f"CMD:BUZZ={state}\n".encode("utf-8")
+                hw_manager.udp_sock.sendto(udp_cmd, hw_manager.esp12e_addr)
+                dispatched.append("ESP-12E (Wearable UDP)")
+            except Exception as e:
+                logger.warning(f"UDP buzzer dispatch error: {e}")
+
+    # Dispatch to ESP32-S3 via Serial
+    if hw_manager.esp32s3_ser and hw_manager.esp32s3_ser.is_open:
+        try:
+            hw_manager.esp32s3_ser.write(cmd.encode("utf-8"))
+            dispatched.append("ESP32-S3 (Desk Node)")
+        except Exception as e:
+            return {"status": "error", "message": str(e)}
+
+    return {"status": "ok", "pin": pin, "state": state, "targets": dispatched}
+
+@app.post("/api/actuators/strobe")
+async def strobe_actuators():
+    """Triggers diagnostic strobe sweep across Red, Yellow, Green (ESP32-S3) and Buzzer (ESP-12E)."""
+    dispatched = []
+    # Trigger buzzer chirp on ESP-12E Wearable Node via UDP
+    if hasattr(hw_manager, "udp_sock") and hasattr(hw_manager, "esp12e_addr") and hw_manager.esp12e_addr:
+        try:
+            hw_manager.udp_sock.sendto(b"CMD:BUZZ=1\n", hw_manager.esp12e_addr)
+            loop = asyncio.get_running_loop()
+            loop.call_later(0.5, lambda: hw_manager.udp_sock.sendto(b"CMD:BUZZ=0\n", hw_manager.esp12e_addr))
+            dispatched.append("ESP-12E (UDP Buzzer Chirp)")
+        except Exception:
+            pass
+
+    if hw_manager.esp32s3_ser and hw_manager.esp32s3_ser.is_open:
+        try:
+            hw_manager.esp32s3_ser.write(b"CMD:STROBE\n")
+            dispatched.append("ESP32-S3 (Desk Traffic Light)")
+            return {"status": "ok", "message": "Strobe test dispatched", "targets": dispatched}
+        except Exception as e:
+            return {"status": "error", "message": str(e)}
+
+    if dispatched:
+        return {"status": "ok", "message": "Strobe test dispatched", "targets": dispatched}
+    return {"status": "error", "message": "Hardware not connected"}
+
+@app.post("/api/camera/flip")
+async def flip_camera(req: Dict[str, Any]):
+    """Adjusts camera vertical flip (vflip: 0 or 1) and horizontal mirror (hmirror: 0 or 1)."""
+    vflip = req.get("vflip", 0)
+    hmirror = req.get("hmirror", 0)
+    if hw_manager.esp32s3_ser and hw_manager.esp32s3_ser.is_open:
+        try:
+            cmd = f"CMD:VFLIP={vflip}\nCMD:HMIRROR={hmirror}\n"
+            hw_manager.esp32s3_ser.write(cmd.encode("utf-8"))
+            return {"status": "ok", "vflip": vflip, "hmirror": hmirror}
+        except Exception as e:
+            return {"status": "error", "message": str(e)}
+    return {"status": "error", "message": "ESP32-S3 not connected via serial"}
+
 @app.get("/api/insights/prediction")
 async def get_insights_prediction(user_id: Optional[str] = None):
     """
@@ -1109,7 +1231,7 @@ async def get_insights_prediction(user_id: Optional[str] = None):
             logger.debug(f"Error fetching logs for ML: {e}")
 
     if not logs:
-        now_iso = datetime.now(timezone.utc).isoformat()
+        now_iso = datetime.now(WIB).isoformat()
         logs = [
             {
                 "distance": p.get("distance"),
@@ -1277,20 +1399,26 @@ async def start_session_endpoint(req: SessionStartRequest):
         return {"success": True, "session_id": session_id, "mock": True}
 
     try:
-        # 1. Get or create device
-        dev_res = supabase_client.table("devices").select("id").eq("user_id", req.user_id).limit(1).execute()
+        # 1. Get or create device (graceful under RLS)
         device_id = None
-        if dev_res.data and len(dev_res.data) > 0:
-            device_id = dev_res.data[0]["id"]
-        else:
-            new_dev = supabase_client.table("devices").insert({
-                "user_id": req.user_id,
-                "device_name": req.device_name or "Dual-Node (ESP-12E + ESP32-S3)",
-                "mac_address": req.mac_address or f"DUAL-{uuid.uuid4().hex[:8].upper()}",
-                "is_active": True
-            }).execute()
-            if new_dev.data and len(new_dev.data) > 0:
-                device_id = new_dev.data[0]["id"]
+        try:
+            dev_res = supabase_client.table("devices").select("id").eq("user_id", req.user_id).limit(1).execute()
+            if dev_res.data and len(dev_res.data) > 0:
+                device_id = dev_res.data[0]["id"]
+            else:
+                try:
+                    new_dev = supabase_client.table("devices").insert({
+                        "user_id": req.user_id,
+                        "device_name": req.device_name or "Dual-Node (ESP-12E + ESP32-S3)",
+                        "mac_address": req.mac_address or f"DUAL-{uuid.uuid4().hex[:8].upper()}",
+                        "is_active": True
+                    }).execute()
+                    if new_dev.data and len(new_dev.data) > 0:
+                        device_id = new_dev.data[0]["id"]
+                except Exception as dev_err:
+                    logger.debug(f"Device registration handled by frontend: {dev_err}")
+        except Exception as dev_lookup_err:
+            logger.debug(f"Device query note: {dev_lookup_err}")
 
         # 2. Insert active session
         sess_res = supabase_client.table("sessions").insert({
@@ -1340,12 +1468,12 @@ async def log_telemetry_batch_endpoint(req: TelemetryBatchRequest):
         return {"success": True, "count": 0}
 
     try:
-        now_iso = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+        now_iso = datetime.now(WIB).isoformat()
         records = [
             {
                 "session_id": req.session_id,
-                "distance": round(float(p["distance"]), 2),
-                "pitch": round(float(p["pitch"]), 2),
+                "distance": round(float(p["distance"]), 1),
+                "pitch": round(float(p["pitch"]), 1),
                 "postur_status": p.get("postur_status", "AMAN"),
                 "ai_fps": round(float(p.get("ai_fps", 0.0)), 1),
                 "created_at": p.get("created_at") or now_iso
@@ -1353,6 +1481,24 @@ async def log_telemetry_batch_endpoint(req: TelemetryBatchRequest):
             for p in req.points
             if p.get("distance") is not None and p.get("pitch") is not None
         ]
+        # Downsample window to exactly 1 average record if multiple raw samples were passed
+        if len(records) > 1:
+            avg_dist = round(sum(r["distance"] for r in records) / len(records), 1)
+            avg_pitch = round(sum(r["pitch"] for r in records) / len(records), 1)
+            avg_fps = round(sum(r["ai_fps"] for r in records) / len(records), 1)
+            dominant_status = "AMAN"
+            if any(r["postur_status"] == "BAHAYA" for r in records):
+                dominant_status = "BAHAYA"
+            elif any(r["postur_status"] == "WASPADA" for r in records):
+                dominant_status = "WASPADA"
+            records = [{
+                "session_id": req.session_id,
+                "distance": avg_dist,
+                "pitch": avg_pitch,
+                "postur_status": dominant_status,
+                "ai_fps": avg_fps,
+                "created_at": records[-1]["created_at"]
+            }]
         if records:
             def _insert_logs():
                 try:

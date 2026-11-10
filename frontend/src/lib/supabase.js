@@ -39,6 +39,38 @@ if (isSupabaseConfigured()) {
 
 export const supabase = clientInstance;
 
+import { computeHourlyFatigueForecast, getWIBHour } from './mlPredictor';
+
+// =========================================================================
+// Timezone Standardization: Official Western Indonesia Time (WIB / UTC+7)
+// =========================================================================
+
+/**
+ * Generates an ISO 8601 string explicitly with +07:00 offset (WIB).
+ * Example: "2026-11-10T17:55:00.123+07:00"
+ */
+export function getWIBTimestamp(date = new Date()) {
+  const utcMs = date.getTime() + (date.getTimezoneOffset() * 60000);
+  const wibMs = utcMs + (7 * 3600000);
+  const wibDate = new Date(wibMs);
+  const pad = (n) => String(n).padStart(2, '0');
+  const padMs = (n) => String(n).padStart(3, '0');
+  return `${wibDate.getFullYear()}-${pad(wibDate.getMonth() + 1)}-${pad(wibDate.getDate())}T${pad(wibDate.getHours())}:${pad(wibDate.getMinutes())}:${pad(wibDate.getSeconds())}.${padMs(wibDate.getMilliseconds())}+07:00`;
+}
+
+/**
+ * Returns date in YYYY-MM-DD format based on WIB
+ */
+export function getWIBDateString(date = new Date()) {
+  const utcMs = date.getTime() + (date.getTimezoneOffset() * 60000);
+  const wibMs = utcMs + (7 * 3600000);
+  const wibDate = new Date(wibMs);
+  const pad = (n) => String(n).padStart(2, '0');
+  return `${wibDate.getFullYear()}-${pad(wibDate.getMonth() + 1)}-${pad(wibDate.getDate())}`;
+}
+
+export { getWIBHour };
+
 // =========================================================================
 // 1. User Profiles (`public.profiles`)
 // =========================================================================
@@ -57,7 +89,7 @@ export async function syncUserProfile(user, additionalData = {}) {
         id: user.id,
         email: user.email,
         full_name: fullName,
-        updated_at: new Date().toISOString(),
+        updated_at: getWIBTimestamp(),
       },
       { onConflict: 'id' }
     );
@@ -171,7 +203,7 @@ export async function createMonitoringSession(userId, deviceId = null) {
       .insert({
         user_id: userId,
         device_id: deviceId,
-        start_time: new Date().toISOString(),
+        start_time: getWIBTimestamp(),
         status: 'ACTIVE',
         compliance_rate: 100.0,
       })
@@ -219,7 +251,7 @@ export async function closeMonitoringSession(
 ) {
   if (!sessionId) return null;
   const payload = {
-    end_time: new Date().toISOString(),
+    end_time: getWIBTimestamp(),
     total_duration_seconds: Math.max(0, Math.round(durationSeconds)),
     compliance_rate: Math.min(100, Math.max(0, Number(complianceRate.toFixed(2)))),
     status: status || 'COMPLETED',
@@ -284,16 +316,39 @@ export async function insertTelemetryLogsBatch(sessionId, points) {
       pitch: Number(Number(p.pitch).toFixed(2)),
       postur_status: p.postur_status || p.status || 'AMAN',
       ai_fps: Number(Number(p.ai_fps || 0.0).toFixed(1)),
-      created_at: p.created_at || new Date().toISOString(),
+      created_at: p.created_at || getWIBTimestamp(),
     }));
 
   if (validPoints.length === 0) return true;
+
+  // Downsample/Average window into 1 summary record to prevent database flooding
+  let recordsToInsert = validPoints;
+  if (validPoints.length > 1) {
+    const sumDist = validPoints.reduce((acc, p) => acc + p.distance, 0);
+    const sumPitch = validPoints.reduce((acc, p) => acc + p.pitch, 0);
+    const sumFps = validPoints.reduce((acc, p) => acc + p.ai_fps, 0);
+    let dominantStatus = 'AMAN';
+    if (validPoints.some((p) => p.postur_status === 'BAHAYA' || p.status === 'BAHAYA')) {
+      dominantStatus = 'BAHAYA';
+    } else if (validPoints.some((p) => p.postur_status === 'WASPADA' || p.status === 'WASPADA')) {
+      dominantStatus = 'WASPADA';
+    }
+
+    recordsToInsert = [{
+      session_id: sessionId,
+      distance: Number((sumDist / validPoints.length).toFixed(1)),
+      pitch: Number((sumPitch / validPoints.length).toFixed(1)),
+      postur_status: dominantStatus,
+      ai_fps: Number((sumFps / validPoints.length).toFixed(1)),
+      created_at: validPoints[validPoints.length - 1].created_at || getWIBTimestamp(),
+    }];
+  }
 
   // 1. Try writing via Supabase directly
   let success = false;
   if (supabase && navigator.onLine) {
     try {
-      const { error } = await supabase.from('telemetry_logs').insert(validPoints);
+      const { error } = await supabase.from('telemetry_logs').insert(recordsToInsert);
       if (!error) {
         success = true;
       } else {
@@ -310,7 +365,7 @@ export async function insertTelemetryLogsBatch(sessionId, points) {
       const res = await fetch('http://127.0.0.1:8000/api/telemetry/log-batch', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ session_id: sessionId, points: validPoints }),
+        body: JSON.stringify({ session_id: sessionId, points: recordsToInsert }),
       });
       if (res.ok) success = true;
     } catch {}
@@ -359,7 +414,7 @@ export async function insertPostureAuditLog(
     event_type: eventType,
     description: description,
     severity: severity || 'WARNING',
-    created_at: new Date().toISOString(),
+    created_at: getWIBTimestamp(),
   };
 
   let success = false;
@@ -441,7 +496,7 @@ if (typeof window !== 'undefined') {
 
 export async function fetchAiAnalyticsSummary(userId, summaryDate = null) {
   if (!userId) return null;
-  const targetDate = summaryDate || new Date().toISOString().split('T')[0];
+  const targetDate = summaryDate || getWIBDateString();
 
   // 1. First attempt: Query live FastAPI ML Prediction endpoint
   try {
@@ -462,27 +517,56 @@ export async function fetchAiAnalyticsSummary(userId, summaryDate = null) {
     }
   } catch {}
 
-  // 2. Fallback: Query Supabase public.ai_analytics_summary directly
-  if (!supabase) return null;
+  // 2. Second attempt: Query Supabase public.ai_analytics_summary directly
+  if (supabase) {
+    try {
+      const { data, error } = await supabase
+        .from('ai_analytics_summary')
+        .select('*')
+        .eq('user_id', userId)
+        .eq('summary_date', targetDate)
+        .maybeSingle();
 
-  try {
-    const { data, error } = await supabase
-      .from('ai_analytics_summary')
-      .select('*')
-      .eq('user_id', userId)
-      .eq('summary_date', targetDate)
-      .maybeSingle();
-
-    if (!error && data) return data;
-    return null;
-  } catch {
-    return null;
+      if (!error && data && data.peak_fatigue_start) return data;
+    } catch {}
   }
+
+  // 3. Third attempt (Cloud / Vercel Zero-Backend Client-Side Fallback):
+  // Run client-side EWMA-CES model directly using Supabase telemetry logs!
+  if (supabase) {
+    try {
+      const { data: recentLogs } = await supabase
+        .from('telemetry_logs')
+        .select('distance, pitch, postur_status, ai_fps, created_at')
+        .order('created_at', { ascending: false })
+        .limit(500);
+
+      if (recentLogs && recentLogs.length > 0) {
+        const chronologicalLogs = [...recentLogs].reverse();
+        const clientForecast = computeHourlyFatigueForecast(chronologicalLogs);
+        if (clientForecast) {
+          return {
+            summary_date: targetDate,
+            peak_fatigue_start: clientForecast.peak_fatigue_start || '14:00:00',
+            peak_fatigue_end: clientForecast.peak_fatigue_end || '16:00:00',
+            total_bahaya_count: clientForecast.total_bahaya || 0,
+            average_pitch: clientForecast.average_pitch,
+            recommendation_text: clientForecast.insights?.[0]?.description || '',
+            ml_forecast: clientForecast,
+          };
+        }
+      }
+    } catch (clientErr) {
+      console.warn('Client ML forecast fallback note:', clientErr);
+    }
+  }
+
+  return null;
 }
 
 export async function upsertAiAnalyticsSummary(userId, summaryData) {
   if (!userId || !supabase || !summaryData) return null;
-  const targetDate = summaryData.summary_date || new Date().toISOString().split('T')[0];
+  const targetDate = summaryData.summary_date || getWIBDateString();
 
   try {
     const { data, error } = await supabase.from('ai_analytics_summary').upsert(
@@ -494,7 +578,7 @@ export async function upsertAiAnalyticsSummary(userId, summaryData) {
         total_bahaya_count: summaryData.total_bahaya_count || 0,
         average_pitch: summaryData.average_pitch ? Number(summaryData.average_pitch.toFixed(2)) : null,
         recommendation_text: summaryData.recommendation_text || '',
-        updated_at: new Date().toISOString(),
+        updated_at: getWIBTimestamp(),
       },
       { onConflict: 'user_id,summary_date' }
     );
@@ -515,7 +599,7 @@ export async function fetchTelemetryAggregations(userId, timeFilter = 'today') {
   if (!userId || !supabase) return null;
 
   try {
-    // 1. Fetch sessions for user
+    // 1. Calculate WIB date threshold
     let dateThreshold = new Date();
     if (timeFilter === '7d') {
       dateThreshold.setDate(dateThreshold.getDate() - 7);
@@ -524,25 +608,29 @@ export async function fetchTelemetryAggregations(userId, timeFilter = 'today') {
     } else {
       dateThreshold.setHours(0, 0, 0, 0);
     }
+    const thresholdIso = getWIBDateString(dateThreshold) + 'T00:00:00+07:00';
 
     const { data: userSessions } = await supabase
       .from('sessions')
       .select('id, start_time, end_time, total_duration_seconds, compliance_rate, status')
       .eq('user_id', userId)
-      .gte('start_time', dateThreshold.toISOString());
+      .gte('start_time', thresholdIso);
 
-    if (!userSessions || userSessions.length === 0) {
-      return null;
-    }
+    const sessionIds = userSessions && userSessions.length > 0 ? userSessions.map((s) => s.id) : [];
 
-    const sessionIds = userSessions.map((s) => s.id);
-
-    // 2. Fetch telemetry logs for these sessions
-    const { data: logs } = await supabase
+    // 2. Fetch telemetry logs (with fallback if sessions are standalone)
+    let logsQuery = supabase
       .from('telemetry_logs')
       .select('distance, pitch, postur_status, ai_fps, created_at')
-      .in('session_id', sessionIds)
       .order('created_at', { ascending: true });
+
+    if (sessionIds.length > 0) {
+      logsQuery = logsQuery.in('session_id', sessionIds);
+    } else {
+      logsQuery = logsQuery.gte('created_at', thresholdIso);
+    }
+
+    const { data: logs } = await logsQuery;
 
     if (!logs || logs.length === 0) {
       return null;
@@ -558,7 +646,7 @@ export async function fetchTelemetryAggregations(userId, timeFilter = 'today') {
     const avgPitch = logs.reduce((sum, l) => sum + Number(l.pitch || 0), 0) / totalCount;
     const avgDistance = logs.reduce((sum, l) => sum + Number(l.distance || 0), 0) / totalCount;
 
-    // Hourly Distribution for Peak Fatigue
+    // Hourly Distribution for Peak Fatigue (in official WIB hours)
     const hourlyBuckets = {};
     for (let h = 8; h <= 20; h++) {
       const hStr = h < 10 ? `0${h}.00` : `${h}.00`;
@@ -566,8 +654,7 @@ export async function fetchTelemetryAggregations(userId, timeFilter = 'today') {
     }
 
     logs.forEach((log) => {
-      const d = new Date(log.created_at);
-      const h = d.getHours();
+      const h = getWIBHour(log.created_at);
       const hStr = h < 10 ? `0${h}.00` : `${h}.00`;
       if (hourlyBuckets[hStr]) {
         hourlyBuckets[hStr].count++;
@@ -581,7 +668,7 @@ export async function fetchTelemetryAggregations(userId, timeFilter = 'today') {
 
     // Find peak fatigue hour
     let maxDanger = -1;
-    let peakHour = '10.00';
+    let peakHour = '14.00';
     Object.keys(hourlyBuckets).forEach((h) => {
       if (hourlyBuckets[h].danger > maxDanger) {
         maxDanger = hourlyBuckets[h].danger;

@@ -235,8 +235,8 @@ def compute_ergonomic_status(
       - Cervical Neck Angle & Slouching (MediaPipe Pose Ground-Truth Validator)
     
     Standards:
-      - BAHAYA: is_slouching True OR Distance < 15 cm OR Pitch > 25.0° OR Neck Angle > 25.0°
-      - WASPADA: Distance 15-45 cm OR Pitch 10.1°-25.0° OR Neck Angle 12.1°-25.0°
+      - BAHAYA: is_slouching True OR Distance < 25 cm OR Pitch > 25.0° OR Neck Angle > 25.0°
+      - WASPADA: Distance 25-45 cm OR Pitch 10.1°-25.0° OR Neck Angle 12.1°-25.0°
       - AMAN: Distance > 45 cm AND Pitch <= 10.0° AND (Neck Angle <= 12.0° or None) AND not slouching
       - STANDBY / ERROR: Invalid bounds or missing sensor readings.
     """
@@ -247,7 +247,7 @@ def compute_ergonomic_status(
     is_bahaya = False
     if is_slouching:
         is_bahaya = True
-    if distance is not None and 0 < distance < 15.0:
+    if distance is not None and 0 < distance < 25.0:
         is_bahaya = True
     if pitch is not None and pitch > 25.0:
         is_bahaya = True
@@ -259,7 +259,7 @@ def compute_ergonomic_status(
 
     # Check for WASPADA triggers across all available modalities
     is_waspada = False
-    if distance is not None and (15.0 <= distance <= 45.0):
+    if distance is not None and (25.0 <= distance <= 45.0):
         is_waspada = True
     if pitch is not None and (10.0 < pitch <= 25.0):
         is_waspada = True

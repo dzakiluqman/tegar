@@ -21,6 +21,7 @@ import {
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { syncDeviceToSupabase } from '../../lib/supabase';
+import { webSerialDriver, WebSerialDriver } from '../../lib/webSerial';
 
 // Helper to get formatted date string dynamically (e.g., "October 29, 2026")
 const getFormattedDate = () => {
@@ -210,6 +211,14 @@ export default function DevicesPage({ onNavigateTab }) {
   const [livePitch, setLivePitch] = useState(null);
   const [hardwareConnected, setHardwareConnected] = useState(false);
 
+  // Web Serial real-time diagnostics state
+  const [serialDiag, setSerialDiag] = useState({
+    connected: false,
+    rxCount: 0,
+    lastLine: '',
+    portName: '',
+  });
+
   // Sync theme changes with DOM and localStorage
   const toggleTheme = () => {
     setIsDark((prev) => {
@@ -280,13 +289,14 @@ export default function DevicesPage({ onNavigateTab }) {
           const data = await res.json();
           if (isMounted && data.modules && Array.isArray(data.modules) && data.modules.length > 0) {
             setDevices(data.modules);
-            // Default to first / topmost device
             setSelectedDeviceId(data.modules[0].id);
-            setHardwareConnected(data.is_connected || false);
+            if (data.is_connected || data.hardware_connected) {
+              setHardwareConnected(true);
+            }
           }
         }
       } catch (err) {
-        console.warn('Initial /api/devices connection note:', err);
+        // Backend offline or running in pure client Vercel mode
       }
     };
 
@@ -296,120 +306,232 @@ export default function DevicesPage({ onNavigateTab }) {
     };
   }, []);
 
-  // 2. Real-time telemetry & Live WebSocket listener (Zero Simulation Data)
+  // 2. Real-time telemetry, Web Serial API PnP, & WebSocket listener (Zero Simulation Data)
   useEffect(() => {
+    const updateFromTelemetryData = (data) => {
+      if (!data) return;
+      const curDist = data.distance !== undefined && data.distance !== null ? Number(data.distance) : null;
+      const curPitch = data.pitch !== undefined && data.pitch !== null ? Number(data.pitch) : null;
+
+      if (curDist !== null) {
+        setLiveDistance(curDist);
+      }
+      if (curPitch !== null) {
+        setLivePitch(curPitch);
+      }
+
+      // Update live serial diagnostics
+      setSerialDiag({
+        connected: true,
+        rxCount: webSerialDriver.rxCount || 0,
+        lastLine: data.raw || webSerialDriver.lastRawLine || '',
+        portName: webSerialDriver.getPortName() || 'USB Single Serial (COM7)',
+      });
+
+      const isLive = Boolean(
+        data.mode === 'HARDWARE' ||
+        data.mode === 'HARDWARE_PARTIAL' ||
+        curDist !== null ||
+        curPitch !== null ||
+        webSerialDriver.isConnected
+      );
+      if (isLive) {
+        setHardwareConnected(true);
+      }
+
+      setDevices((prev) =>
+        prev.map((mod) => {
+          const s3Live = Boolean(
+            data.mode === 'HARDWARE' ||
+            data.mode === 'HARDWARE_PARTIAL' ||
+            data.fusion?.esp32s3_connected ||
+            curDist !== null ||
+            webSerialDriver.isConnected
+          );
+          const esp12Live = Boolean(
+            data.fusion?.esp12e_connected ||
+            (curPitch !== null && curPitch !== undefined)
+          );
+
+          if (mod.id === 'esp-controller') {
+            const portLabel = webSerialDriver.isConnected
+              ? (webSerialDriver.getPortName() || 'USB Single Serial (COM7)')
+              : (data.device || (s3Live ? 'USB COM7 (Active)' : mod.connectionLink));
+            return {
+              ...mod,
+              status: s3Live ? 'Active' : mod.status,
+              connectionLink: portLabel,
+            };
+          }
+          if (mod.id === 'esp12e-back') {
+            return {
+              ...mod,
+              status: esp12Live ? 'Active' : mod.status,
+              connectionLink: data.fusion?.esp12e_port || (esp12Live ? 'Wireless ESP-NOW / UDP:8888' : mod.connectionLink),
+            };
+          }
+          if (mod.id === 'hc-sr04') {
+            return {
+              ...mod,
+              status: s3Live ? 'Active' : mod.status,
+              telemetry: {
+                ...mod.telemetry,
+                primaryVal: curDist !== null && curDist < 400 ? curDist.toFixed(1) : (curDist === 999 || curDist >= 400 ? '> 200' : mod.telemetry.primaryVal),
+              },
+            };
+          }
+          if (mod.id === 'mpu-6040') {
+            return {
+              ...mod,
+              status: esp12Live ? 'Active' : mod.status,
+              telemetry: {
+                ...mod.telemetry,
+                primaryVal: curPitch !== null ? curPitch.toFixed(1) : mod.telemetry.primaryVal,
+              },
+            };
+          }
+          if (mod.id === 'ov3660') {
+            const camLive = Boolean(data.cam_stream || data.cam_ip || (data.ai_fps && data.ai_fps > 0) || s3Live);
+            return {
+              ...mod,
+              status: camLive ? 'Active' : mod.status,
+              telemetry: {
+                ...mod.telemetry,
+                primaryVal: Number(data.ai_fps || 30.0).toFixed(1),
+              },
+            };
+          }
+          if (mod.id === 'traffic-buzzer') {
+            return {
+              ...mod,
+              status: s3Live ? 'Active' : mod.status,
+              telemetry: {
+                ...mod.telemetry,
+                primaryVal: data.status || 'AMAN',
+              },
+            };
+          }
+          return mod;
+        })
+      );
+    };
+
+    // A. Web Serial multi-listener registration
+    const unsubTelemetry = webSerialDriver.addTelemetryListener(updateFromTelemetryData);
+    const unsubStatus = webSerialDriver.addStatusListener((st) => {
+      const portName = webSerialDriver.getPortName() || 'USB Single Serial (COM7)';
+      setSerialDiag({
+        connected: webSerialDriver.isConnected,
+        rxCount: webSerialDriver.rxCount || 0,
+        lastLine: webSerialDriver.lastRawLine || '',
+        portName: portName,
+      });
+
+      if (st.connected) {
+        setHardwareConnected(true);
+        setDevices((prev) =>
+          prev.map((mod) => {
+            if (mod.id === 'esp-controller') {
+              return { ...mod, status: 'Active', connectionLink: portName };
+            }
+            if (mod.id === 'hc-sr04' || mod.id === 'traffic-buzzer' || mod.id === 'ov3660') {
+              return { ...mod, status: 'Active' };
+            }
+            return mod;
+          })
+        );
+      } else if (!st.connected && !wsRefOpen) {
+        setHardwareConnected(false);
+      }
+    });
+
+    // B. Hotplug registration
+    webSerialDriver.registerHotplug((connected) => {
+      if (connected) {
+        setHardwareConnected(true);
+      }
+    });
+
+    // C. Immediate sync if Web Serial is already active or can auto-connect
+    if (webSerialDriver.isConnected) {
+      setHardwareConnected(true);
+      const portName = webSerialDriver.getPortName() || 'USB Single Serial (COM7)';
+      setSerialDiag({
+        connected: true,
+        rxCount: webSerialDriver.rxCount || 0,
+        lastLine: webSerialDriver.lastRawLine || '',
+        portName: portName,
+      });
+      setDevices((prev) =>
+        prev.map((mod) => {
+          if (mod.id === 'esp-controller') {
+            return { ...mod, status: 'Active', connectionLink: portName };
+          }
+          if (mod.id === 'hc-sr04' || mod.id === 'traffic-buzzer' || mod.id === 'ov3660') {
+            return { ...mod, status: 'Active' };
+          }
+          return mod;
+        })
+      );
+      if (webSerialDriver.latestTelemetry) {
+        updateFromTelemetryData(webSerialDriver.latestTelemetry);
+      }
+    } else {
+      webSerialDriver.autoConnect().then((conn) => {
+        if (conn) setHardwareConnected(true);
+      });
+    }
+
+    // D. Connect to Backend WebSocket (Protected against Standby Overwrites)
+    let wsRefOpen = false;
     const wsUrl = `ws://${window.location.hostname || '127.0.0.1'}:8000/ws/telemetry`;
     let ws = null;
     try {
       ws = new WebSocket(wsUrl);
+      ws.onopen = () => {
+        wsRefOpen = true;
+      };
       ws.onmessage = (event) => {
         try {
           const data = JSON.parse(event.data);
           if (data.type === 'telemetry') {
-            if (data.distance !== undefined && data.distance !== null) {
-              setLiveDistance(Number(data.distance));
+            // Only ingest backend telemetry if it has real data or Web Serial is not connected
+            if (!webSerialDriver.isConnected || (data.mode === 'HARDWARE' || data.distance !== null)) {
+              updateFromTelemetryData(data);
             }
-            if (data.pitch !== undefined && data.pitch !== null) {
-              setLivePitch(Number(data.pitch));
-            }
-            if (data.mode === 'HARDWARE') {
-              setHardwareConnected(true);
-            } else if (data.mode === 'STANDBY') {
-              setHardwareConnected(false);
-            }
-
-            // Reactively update device modules from live telemetry stream
-            setDevices((prev) =>
-              prev.map((mod) => {
-                const s3Live = Boolean(data.mode === 'HARDWARE' || data.mode === 'HARDWARE_PARTIAL' || data.fusion?.esp32s3_connected || data.distance !== null);
-                const esp12Live = Boolean(data.fusion?.esp12e_connected || (data.pitch !== null && data.pitch !== undefined));
-
-                if (mod.id === 'esp-controller') {
-                  return {
-                    ...mod,
-                    status: s3Live ? 'Active' : mod.status,
-                    connectionLink: data.device || (s3Live ? 'USB COM4 (Active)' : mod.connectionLink),
-                  };
-                }
-                if (mod.id === 'esp12e-back') {
-                  return {
-                    ...mod,
-                    status: esp12Live ? 'Active' : mod.status,
-                    connectionLink: data.fusion?.esp12e_port || (esp12Live ? 'Wireless ESP-NOW / UDP' : mod.connectionLink),
-                  };
-                }
-                if (mod.id === 'hc-sr04') {
-                  const distVal = data.distance !== null && data.distance !== undefined ? Number(data.distance) : null;
-                  return {
-                    ...mod,
-                    status: s3Live ? 'Active' : mod.status,
-                    telemetry: {
-                      ...mod.telemetry,
-                      primaryVal: distVal && distVal < 400 ? distVal.toFixed(1) : (distVal === 999 || distVal >= 400 ? '> 200' : mod.telemetry.primaryVal),
-                    },
-                  };
-                }
-                if (mod.id === 'mpu-6040') {
-                  return {
-                    ...mod,
-                    status: esp12Live ? 'Active' : mod.status,
-                    telemetry: {
-                      ...mod.telemetry,
-                      primaryVal: data.pitch !== null && data.pitch !== undefined ? Number(data.pitch).toFixed(1) : mod.telemetry.primaryVal,
-                    },
-                  };
-                }
-                if (mod.id === 'ov3660') {
-                  const camLive = Boolean(data.cam_stream || data.cam_ip || (data.ai_fps && data.ai_fps > 0));
-                  return {
-                    ...mod,
-                    status: camLive ? 'Active' : mod.status,
-                    telemetry: {
-                      ...mod.telemetry,
-                      primaryVal: (data.ai_fps || 30.0).toFixed(1),
-                    },
-                  };
-                }
-                if (mod.id === 'traffic-buzzer') {
-                  return {
-                    ...mod,
-                    status: s3Live ? 'Active' : mod.status,
-                    telemetry: {
-                      ...mod.telemetry,
-                      primaryVal: data.status || 'AMAN',
-                    },
-                  };
-                }
-                return mod;
-              })
-            );
           } else if (data.type === 'device_status') {
             const isConn = data.status === 'connected';
-            setHardwareConnected(isConn);
+            if (isConn || webSerialDriver.isConnected) {
+              setHardwareConnected(true);
+            }
             if (data.modules && Array.isArray(data.modules) && data.modules.length > 0) {
-              setDevices(data.modules);
-            } else if (data.port) {
-              setDevices((prev) =>
-                prev.map((dev, idx) =>
-                  idx === 0 || dev.id === 'esp-controller'
-                    ? {
-                        ...dev,
-                        name: data.device?.name || dev.name,
-                        hardware: data.device?.hardware || dev.hardware,
-                        status: isConn ? 'Active' : 'Standby',
-                        connectionLink: isConn ? `USB ${data.port}` : `USB ${data.port} (Standby)`,
-                        specs: data.device?.specs || dev.specs,
-                      }
-                    : dev
-                )
-              );
+              if (!webSerialDriver.isConnected) {
+                // Backend is the sole authority only when Web Serial is not active
+                setDevices(data.modules);
+              } else {
+                // Web Serial is active: protect USB-attached modules from standby overwrite!
+                setDevices((prev) =>
+                  prev.map((mod) => {
+                    if (mod.id === 'esp-controller' || mod.id === 'hc-sr04' || mod.id === 'traffic-buzzer' || mod.id === 'ov3660') {
+                      return { ...mod, status: 'Active' };
+                    }
+                    const incoming = data.modules.find((m) => m.id === mod.id);
+                    return incoming || mod;
+                  })
+                );
+              }
             }
           }
         } catch {}
       };
+      ws.onclose = () => {
+        wsRefOpen = false;
+      };
     } catch {}
 
     return () => {
+      unsubTelemetry();
+      unsubStatus();
       if (ws) ws.close();
     };
   }, []);
@@ -418,49 +540,109 @@ export default function DevicesPage({ onNavigateTab }) {
   const selectedDevice =
     devices.find((d) => d.id === selectedDeviceId) || devices[0] || DEFAULT_MODULES[0];
 
-  // 3. Dynamic Hardware Scan Action
+  // 3. Dynamic Hardware Scan Action (Web Serial Native PnP + Backend Gateway)
   const handleScanDevices = async () => {
     if (isScanning) return;
     setIsScanning(true);
-    showToast('Scanning USB serial bus for ESP hardware...', 'info');
+    showToast('Connecting to USB serial hardware...', 'info');
 
-    try {
-      const res = await fetch('http://127.0.0.1:8000/api/devices/scan', { method: 'POST' });
-      if (res.ok) {
-        const data = await res.json();
-        if (data.modules && Array.isArray(data.modules) && data.modules.length > 0) {
-          setDevices(data.modules);
-          setSelectedDeviceId(data.modules[0].id);
-        }
+    let webSerialSuccess = false;
 
-        if (data.detected && data.port) {
-          const devName = data.device?.name || 'ESP';
+    // A. Priority 1: Direct Web Serial Native USB Handshake
+    if (WebSerialDriver.isSupported()) {
+      try {
+        const connected = await webSerialDriver.connect();
+        if (connected) {
+          webSerialSuccess = true;
           setHardwareConnected(true);
-          showToast(`Hardware detected: ${devName} active on ${data.port}!`);
-          if (user?.id && data.device) {
+          const portName = webSerialDriver.getPortName() || 'USB Single Serial (COM7)';
+          showToast(`Hardware connected via USB: ${portName}!`, 'success');
+
+          setSerialDiag({
+            connected: true,
+            rxCount: webSerialDriver.rxCount || 0,
+            lastLine: webSerialDriver.lastRawLine || '',
+            portName: portName,
+          });
+
+          setDevices((prev) =>
+            prev.map((mod) => {
+              if (mod.id === 'esp-controller') {
+                return {
+                  ...mod,
+                  status: 'Active',
+                  connectionLink: portName,
+                };
+              }
+              if (mod.id === 'hc-sr04' || mod.id === 'traffic-buzzer' || mod.id === 'ov3660') {
+                return {
+                  ...mod,
+                  status: 'Active',
+                };
+              }
+              return mod;
+            })
+          );
+
+          if (user?.id) {
             syncDeviceToSupabase(user.id, {
-              id: data.device.hardware?.toLowerCase() || 'esp-main',
-              name: devName,
-              hardware: data.device.hardware || 'ESP',
-              connectionLink: `USB ${data.port}`,
-              baudRate: data.device.protocol || '115200 Baud',
+              id: 'esp32-s3-desk',
+              name: 'ESP32-S3-CAM Desk Gateway',
+              hardware: 'ESP32-S3',
+              connectionLink: portName,
+              baudRate: '115200 Baud',
               status: 'Active',
             });
           }
-        } else {
-          setHardwareConnected(false);
-          showToast(
-            `Scan completed: Found ${data.ports_found || 0} port(s). Connect Micro USB cable for live hardware.`,
-            'info'
-          );
         }
-      } else {
-        showToast('Backend gateway offline. Showing saved module status.', 'info');
+      } catch (err) {
+        console.warn('WebSerial connection cancelled or error:', err);
       }
-    } catch {
-      showToast('Backend gateway is not active on port 8000.', 'info');
-    } finally {
-      setIsScanning(false);
+    }
+
+    // B. Priority 2: Concurrent query to local Python backend gateway (if running and Web Serial didn't grab it)
+    if (!webSerialSuccess) {
+      try {
+        const res = await fetch('http://127.0.0.1:8000/api/devices/scan', { method: 'POST' });
+        if (res.ok) {
+          const data = await res.json();
+          if (data.modules && Array.isArray(data.modules) && data.modules.length > 0) {
+            setDevices(data.modules);
+            setSelectedDeviceId(data.modules[0].id);
+          }
+
+          if (data.detected && data.port) {
+            const devName = data.device?.name || 'ESP';
+            setHardwareConnected(true);
+            showToast(`Hardware detected: ${devName} active on ${data.port}!`, 'success');
+            if (user?.id && data.device) {
+              syncDeviceToSupabase(user.id, {
+                id: data.device.hardware?.toLowerCase() || 'esp-main',
+                name: devName,
+                hardware: data.device.hardware || 'ESP',
+                connectionLink: `USB ${data.port}`,
+                baudRate: data.device.protocol || '115200 Baud',
+                status: 'Active',
+              });
+            }
+          }
+        }
+      } catch {
+        // Backend not running (e.g. Vercel deployment)
+      }
+    }
+
+    setIsScanning(false);
+  };
+
+  // Hardware Reset Pulse Trigger (reboots ESP32-S3 via DTR/RTS)
+  const handleResetDevice = async () => {
+    showToast('Sending reset pulse to ESP32-S3...', 'info');
+    const success = await webSerialDriver.pulseReset();
+    if (success) {
+      showToast('ESP32-S3 restarted! Watch LEDs POST chirp.', 'success');
+    } else {
+      showToast('Pulse reset not supported on this port.', 'info');
     }
   };
 
@@ -493,6 +675,67 @@ export default function DevicesPage({ onNavigateTab }) {
     e.stopPropagation();
     setEditingId(null);
     setEditingName('');
+  };
+
+  const handleTestActuators = async () => {
+    try {
+      showToast('Running hardware test sweep on ESP32-S3...', 'info');
+      if (webSerialDriver.isConnected) {
+        await webSerialDriver.sendCommand('CMD:TEST_ACTUATORS');
+        showToast('Actuator test sequence dispatched via USB! Watch LEDs & listen for buzzer.', 'success');
+        return;
+      }
+      const res = await fetch('http://127.0.0.1:8000/api/actuators/test', { method: 'POST' });
+      if (res.ok) {
+        showToast('Actuator test sequence dispatched! Watch LEDs & listen for buzzer.', 'success');
+      } else {
+        showToast('Failed to trigger actuator test.', 'error');
+      }
+    } catch {
+      showToast('Backend gateway offline.', 'error');
+    }
+  };
+
+  const handleTogglePin = async (pin, state) => {
+    try {
+      showToast(`Triggering ${pin.toUpperCase()} pin...`, 'info');
+      if (webSerialDriver.isConnected) {
+        const cmd = `CMD:${pin.toUpperCase()}_${state ? 'ON' : 'OFF'}`;
+        await webSerialDriver.sendCommand(cmd);
+        showToast(`Pin ${pin.toUpperCase()} command sent via USB!`, 'success');
+        return;
+      }
+      const res = await fetch('http://127.0.0.1:8000/api/actuators/pin', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ pin, state }),
+      });
+      if (res.ok) {
+        showToast(`Pin ${pin.toUpperCase()} set to ${state ? 'HIGH' : 'LOW'}`, 'success');
+      }
+    } catch {
+      showToast('Backend gateway offline.', 'error');
+    }
+  };
+
+  const handleTogglePolarity = async (polarity) => {
+    try {
+      if (webSerialDriver.isConnected) {
+        await webSerialDriver.sendCommand(`CMD:POLARITY_${polarity.toUpperCase()}`);
+        showToast(`Buzzer polarity set to ${polarity} via USB!`, 'success');
+        return;
+      }
+      const res = await fetch('http://127.0.0.1:8000/api/actuators/polarity', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ polarity }),
+      });
+      if (res.ok) {
+        showToast(`Buzzer polarity set to ${polarity}!`, 'success');
+      }
+    } catch {
+      showToast('Backend gateway offline.', 'error');
+    }
   };
 
   const renderDeviceIcon = (type, className = 'w-4 h-4 text-[#9764E9]') => {
@@ -762,6 +1005,39 @@ export default function DevicesPage({ onNavigateTab }) {
             </button>
           </div>
 
+          {/* Web Serial Live Diagnostic Bar */}
+          {webSerialDriver.isConnected && (
+            <div className="w-full rounded-2xl bg-[#131522] border border-[#282a3d] px-4 py-2.5 flex flex-wrap items-center justify-between gap-3 text-xs font-mono shadow-md">
+              <div className="flex items-center gap-2.5 flex-wrap">
+                <span className="flex items-center gap-1.5 font-semibold text-emerald-400">
+                  <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
+                  {webSerialDriver.getPortName() || 'USB Single Serial (COM7)'}
+                </span>
+                <span className="text-slate-500">•</span>
+                <span className="text-slate-300">115200 Baud</span>
+                <span className="text-slate-500">•</span>
+                <span className="text-purple-300">Frames: {serialDiag.rxCount || 0}</span>
+                {serialDiag.lastLine && (
+                  <>
+                    <span className="text-slate-500">•</span>
+                    <span className="text-slate-400 truncate max-w-[280px] sm:max-w-[420px]" title={serialDiag.lastLine}>
+                      "{serialDiag.lastLine}"
+                    </span>
+                  </>
+                )}
+              </div>
+              <div className="flex items-center gap-2">
+                <button
+                  onClick={handleResetDevice}
+                  className="px-3 py-1 rounded-lg bg-purple-500/10 hover:bg-purple-500/20 text-purple-300 border border-purple-500/30 text-[11px] transition-colors cursor-pointer"
+                  title="Pulse DTR/RTS signals to reboot ESP32-S3 microcontroller"
+                >
+                  Pulse Reset
+                </button>
+              </div>
+            </div>
+          )}
+
           {/* Balanced 2-Column Bento-Grid: Left Modules List & Right Dynamic Inspector */}
           <div className="w-full grid grid-cols-1 lg:grid-cols-12 gap-6 items-stretch">
             {/* LEFT: Hardware Modules List (4 Modules) */}
@@ -945,9 +1221,71 @@ export default function DevicesPage({ onNavigateTab }) {
                   </div>
                 </div>
 
-                {/* Clean Dark Viewport Box (Matching Exact Reference Image without artificial SVG waves) */}
+                {/* Clean Dark Viewport Box: Interactive Pin Testing for Actuators */}
                 <div className="w-full rounded-2xl bg-[#06070d] border border-[#161826] h-48 mt-6 overflow-hidden relative flex items-center justify-center p-3 select-none">
-                  {/* Empty dark viewport matching reference image */}
+                  {selectedDevice.id === 'traffic-buzzer' ? (
+                    <div className="w-full h-full flex flex-col justify-between p-1">
+                      <div className="flex items-center justify-between">
+                        <span className="text-[11px] font-semibold text-slate-300">Manual Actuator Testing</span>
+                        <button
+                          type="button"
+                          onClick={handleTestActuators}
+                          className="px-2.5 py-1 text-[11px] font-medium rounded-lg bg-purple-600/30 hover:bg-purple-600/50 border border-purple-500/50 text-purple-200 transition-colors cursor-pointer"
+                        >
+                          ⚡ Run Test Sweep
+                        </button>
+                      </div>
+                      <div className="grid grid-cols-4 gap-2 my-1">
+                        <button
+                          type="button"
+                          onClick={() => handleTogglePin('red', 1)}
+                          className="py-1.5 px-2 rounded-lg bg-red-950/40 hover:bg-red-900/60 border border-red-500/50 text-red-400 text-xs font-medium text-center transition-colors cursor-pointer"
+                        >
+                          🔴 Red (IO1)
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleTogglePin('yel', 1)}
+                          className="py-1.5 px-2 rounded-lg bg-amber-950/40 hover:bg-amber-900/60 border border-amber-500/50 text-amber-400 text-xs font-medium text-center transition-colors cursor-pointer"
+                        >
+                          🟡 Yel (IO2)
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleTogglePin('grn', 1)}
+                          className="py-1.5 px-2 rounded-lg bg-emerald-950/40 hover:bg-emerald-900/60 border border-emerald-500/50 text-emerald-400 text-xs font-medium text-center transition-colors cursor-pointer"
+                        >
+                          🟢 Grn (IO3)
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleTogglePin('buzzer', 1)}
+                          className="py-1.5 px-2 rounded-lg bg-blue-950/40 hover:bg-blue-900/60 border border-blue-500/50 text-blue-400 text-xs font-medium text-center transition-colors cursor-pointer"
+                        >
+                          🔊 Beep (IO47/21)
+                        </button>
+                      </div>
+                      <div className="flex items-center justify-between text-[11px] text-slate-400 pt-1.5 border-t border-slate-800">
+                        <span>Buzzer Polarity:</span>
+                        <div className="flex gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => handleTogglePolarity('NORMAL')}
+                            className="px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-slate-300 text-[10px] cursor-pointer"
+                          >
+                            Active-High
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleTogglePolarity('INVERT')}
+                            className="px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-slate-300 text-[10px] cursor-pointer"
+                          >
+                            Active-Low
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+                  ) : null}
                 </div>
               </div>
             </div>

@@ -14,6 +14,9 @@ from datetime import datetime, timezone, timedelta
 
 logger = logging.getLogger("tegar_ml_predictor")
 
+# Official Western Indonesia Time (WIB / UTC+7)
+WIB = timezone(timedelta(hours=7))
+
 STANDARD_HOURS = [
     "08.00", "09.00", "10.00", "11.00", "12.00",
     "13.00", "14.00", "15.00", "16.00", "17.00"
@@ -57,11 +60,12 @@ class PosturalFatiguePredictor:
             if not created:
                 continue
             try:
-                # Handle ISO timestamps with or without Z
+                # Handle ISO timestamps with or without Z or with offset
                 ts_str = created.replace("Z", "+00:00")
                 dt = datetime.fromisoformat(ts_str)
-                # Convert to local hour (assuming WIB / UTC+7 or local machine hour)
-                hour = dt.hour
+                # Ensure accurate conversion to Western Indonesia Time (WIB / UTC+7)
+                dt_wib = dt.astimezone(WIB)
+                hour = dt_wib.hour
                 h_str = f"{hour:02d}.00"
             except Exception:
                 continue
@@ -236,7 +240,7 @@ class PosturalFatiguePredictor:
         if not self.supabase or not user_id:
             return
 
-        today_str = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+        today_str = datetime.now(WIB).strftime("%Y-%m-%d")
         summary_payload = {
             "user_id": user_id,
             "summary_date": today_str,
@@ -245,7 +249,7 @@ class PosturalFatiguePredictor:
             "total_bahaya_count": forecast.get("total_bahaya", 0),
             "average_pitch": forecast.get("average_pitch", 0.0),
             "recommendation_text": forecast.get("insights", [{}])[0].get("description", "Maintain upright posture."),
-            "updated_at": datetime.now(timezone.utc).isoformat()
+            "updated_at": datetime.now(WIB).isoformat()
         }
 
         def _upsert():

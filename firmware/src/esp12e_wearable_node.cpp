@@ -46,24 +46,40 @@ bool espNowInitialized = false;
 // ============================================================================
 // Wi-Fi & UDP Configuration (Optional Fallback)
 // ============================================================================
-const char* WIFI_SSID = "DESKTOP-RNLHTQJ 1120";
-const char* WIFI_PASS = "5Y3:m449";
+const char* WIFI_SSID = "DESKTOP-HFO5QOR 3636";
+const char* WIFI_PASS = "33907Wz{";
+const char* SOFTAP_SSID = "TEGAR-CAM";
+const char* SOFTAP_PASS = "tegar12345";
 const char* LAPTOP_GATEWAY_IP = "192.168.137.1";
+const char* SOFTAP_GATEWAY_IP = "192.168.4.1";
 const uint16_t UDP_PORT = 8888;
 
 WiFiUDP udp;
 
 // ============================================================================
-// MPU-6050 Hardware & Timing
+// MPU-6050 Hardware, Actuators & Timing
 // ============================================================================
 const uint8_t MPU_ADDR = 0x68;
 const unsigned long STREAM_INTERVAL_MS = 50; // 20 Hz telemetry stream
 const int PIN_LED = 2; // Onboard blue LED (GPIO 2 / D4)
 
+// Active Buzzer on Wearable Spine Node (Pin D5 primary, D6 & D0 mirrored)
+const int PIN_BUZZER      = 14; // GPIO 14 (NodeMCU D5)
+const int PIN_BUZZER_ALT1 = 12; // GPIO 12 (NodeMCU D6)
+const int PIN_BUZZER_ALT2 = 16; // GPIO 16 (NodeMCU D0)
+
+inline void setBuzzer(uint8_t state) {
+  digitalWrite(PIN_BUZZER, state);
+  digitalWrite(PIN_BUZZER_ALT1, state);
+  digitalWrite(PIN_BUZZER_ALT2, state);
+}
+
 unsigned long lastStreamMillis = 0;
 unsigned long lastWifiCheck = 0;
 bool mpuAvailable = false;
 bool wifiConnected = false;
+volatile bool remoteAlarmActive = false;
+volatile unsigned long remoteAlarmUntil = 0;
 
 // Filtered pitch & roll angles
 float pitchAngle = 0.0;
@@ -135,11 +151,15 @@ void maintainWiFi() {
         wifiConnected = false;
         Serial.println("[ESP12E] WiFi disconnected from Hotspot.");
       }
-      if (now - lastReconnect >= 4000) {
+      if (now - lastReconnect >= 5000) {
         lastReconnect = now;
-        Serial.printf("[ESP12E] Auto-reconnecting WiFi to '%s'...\n", WIFI_SSID);
+        static bool toggleAp = false;
+        toggleAp = !toggleAp;
+        const char* targetSsid = toggleAp ? SOFTAP_SSID : WIFI_SSID;
+        const char* targetPass = toggleAp ? SOFTAP_PASS : WIFI_PASS;
+        Serial.printf("[ESP12E] Auto-reconnecting WiFi to '%s'...\n", targetSsid);
         WiFi.disconnect();
-        WiFi.begin(WIFI_SSID, WIFI_PASS);
+        WiFi.begin(targetSsid, targetPass);
       }
       // Re-anchor to Channel 1 so ESP-NOW broadcasts are never lost during background scanning
       wifi_set_channel(1);
@@ -162,6 +182,18 @@ void setup() {
   // Fast I2C Bus: SDA=GPIO4 (D2), SCL=GPIO5 (D1) at 400kHz
   Wire.begin(4, 5);
   Wire.setClock(400000);
+
+  // Initialize Active Buzzer pins (D5 primary, D6 & D0 mirrored)
+  pinMode(PIN_BUZZER, OUTPUT);
+  pinMode(PIN_BUZZER_ALT1, OUTPUT);
+  pinMode(PIN_BUZZER_ALT2, OUTPUT);
+  setBuzzer(LOW);
+
+  // Power-on self-test chirp
+  Serial.println("[ESP12E] POST: Testing Active Buzzer (D5/D6/D0)...");
+  setBuzzer(HIGH);
+  delay(150);
+  setBuzzer(LOW);
 
   mpuAvailable = initMPU();
   if (mpuAvailable) {
@@ -187,7 +219,43 @@ void loop() {
   // 2. Maintain background Wi-Fi for UDP fallback
   maintainWiFi();
 
-  // 3. Periodic Telemetry Stream (20 Hz / 50ms)
+  // 3. Check for incoming UDP commands from backend / desk node
+  if (wifiConnected) {
+    int packetSize = udp.parsePacket();
+    if (packetSize > 0) {
+      char incomingBuf[128];
+      int len = udp.read(incomingBuf, sizeof(incomingBuf) - 1);
+      if (len > 0) {
+        incomingBuf[len] = '\0';
+        String cmd = String(incomingBuf);
+        cmd.trim();
+        if (cmd.startsWith("STATUS:BAHAYA") || cmd.startsWith("CMD:BUZZ=1") || cmd.equalsIgnoreCase("BUZZ_ON")) {
+          remoteAlarmActive = true;
+          remoteAlarmUntil = now + 1500; // Hold remote alarm for 1.5 seconds per packet
+          Serial.println("[ESP12E] Remote Alarm Triggered via UDP!");
+        } else if (cmd.startsWith("STATUS:AMAN") || cmd.startsWith("CMD:BUZZ=0") || cmd.equalsIgnoreCase("BUZZ_OFF")) {
+          remoteAlarmActive = false;
+        }
+      }
+    }
+  }
+
+  if (now > remoteAlarmUntil) {
+    remoteAlarmActive = false;
+  }
+
+  // 4. Autonomous posture alarm + remote trigger
+  if (pitchAngle > 25.0f || remoteAlarmActive) {
+    setBuzzer(HIGH);
+  } else if (pitchAngle > 10.0f) {
+    // Gentle warning pulse: 120ms pulse every 1.5s
+    bool pulse = ((now % 1500) < 120);
+    setBuzzer(pulse ? HIGH : LOW);
+  } else {
+    setBuzzer(LOW);
+  }
+
+  // 5. Periodic Telemetry Stream (20 Hz / 50ms)
   if (now - lastStreamMillis >= STREAM_INTERVAL_MS) {
     lastStreamMillis = now;
 
@@ -222,6 +290,10 @@ void loop() {
       char udpBuf[200];
       size_t len = serializeJson(doc, udpBuf);
       udp.beginPacket(LAPTOP_GATEWAY_IP, UDP_PORT);
+      udp.write((const uint8_t*)udpBuf, len);
+      udp.endPacket();
+
+      udp.beginPacket(SOFTAP_GATEWAY_IP, UDP_PORT);
       udp.write((const uint8_t*)udpBuf, len);
       udp.endPacket();
     }

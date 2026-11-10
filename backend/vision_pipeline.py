@@ -1,13 +1,15 @@
 """
 TEGAR IoT - Real-Time Vision Pipeline & MediaPipe Pose Estimation
 =================================================================
-Decoupled Dual-Threaded Vision Engine:
-  - Thread 1 (Capture Worker): Low-latency MJPEG ingestion directly from ESP32-S3-CAM.
-    Discards stale frames to ensure true 0ms buffer backlog.
-  - Thread 2 (Inference Worker): Google MediaPipe Pose Landmarker running on CPU
-    with XNNPACK acceleration. Detects 33 3D anatomical landmarks and overlays
-    ergonomic skeleton (Brand Purple #9764E9) + Neck & Shoulder Angle HUD.
-  - Streaming: Yields smooth 25-30 FPS multipart MJPEG stream for web dashboard.
+Tri-Threaded Decoupled Vision Architecture:
+  - Thread 1 (Capture Worker): Zero-lag MJPEG ingestion from ESP32-S3-CAM.
+    Flushes buffer to keep latency at 0ms and saves raw JPEG bytes.
+  - Thread 2 (Inference Worker): Asynchronous MediaPipe Pose Landmarker running
+    at ~7 Hz on CPU with XNNPACK. Updates cached landmarks and ergonomic metrics
+    (neck angle, shoulder slope, slouching detection).
+  - Thread 3 (Render Worker): High-speed OpenCV compositor running at full 25-30 FPS.
+    Blits cached skeleton bones, cervical line, and HUD overlay onto raw frames.
+  - Generator: Yields smooth 25-30 FPS MJPEG streams (annotated or pure raw pass-through).
 """
 
 import os
@@ -46,7 +48,7 @@ MODEL_PATH = os.path.join(os.path.dirname(__file__), "pose_landmarker_lite.task"
 
 class VisionPipeline:
     """
-    Decoupled Dual-Threaded Vision Engine for ESP32-S3-CAM and MediaPipe Pose.
+    Decoupled Tri-Threaded Vision Engine for ESP32-S3-CAM and MediaPipe Pose.
     """
     def __init__(self, default_url: str = ""):
         self.stream_url = default_url
@@ -54,6 +56,7 @@ class VisionPipeline:
 
         self._capture_thread: Optional[threading.Thread] = None
         self._inference_thread: Optional[threading.Thread] = None
+        self._render_thread: Optional[threading.Thread] = None
         self._frame_event = threading.Event()
 
         # Shared frame buffers protected by lock
@@ -61,6 +64,8 @@ class VisionPipeline:
         self.latest_raw_frame: Optional[Any] = None
         self.last_raw_jpeg: Optional[bytes] = None
         self.last_annotated_jpeg: Optional[bytes] = None
+        self.cached_landmarks = None
+        self._force_reconnect: bool = False
 
         self.latest_metrics: Dict[str, Any] = {
             "person_detected": False,
@@ -101,11 +106,12 @@ class VisionPipeline:
         if new_url != self.stream_url:
             logger.info(f"🔄 [VISION] Camera stream URL updated: {self.stream_url} -> {new_url}")
             self.stream_url = new_url
+            self._force_reconnect = True
             with self._lock:
                 self.latest_metrics["stream_url"] = new_url
 
     def start(self):
-        """Starts background decoupled capture and inference threads."""
+        """Starts background decoupled capture, inference, and render threads."""
         if self.is_running:
             return
         self.is_running = True
@@ -119,18 +125,23 @@ class VisionPipeline:
             daemon=True,
             name="tegar_pose_inference"
         )
+        self._render_thread = threading.Thread(
+            target=self._render_worker,
+            daemon=True,
+            name="tegar_annotated_render"
+        )
         self._capture_thread.start()
         self._inference_thread.start()
-        logger.info("🚀 [VISION] Decoupled dual-threaded vision pipeline started.")
+        self._render_thread.start()
+        logger.info("🚀 [VISION] Tri-threaded decoupled vision pipeline started (25-30 FPS render, ~7 Hz AI).")
 
     def stop(self):
         """Stops background threads cleanly."""
         self.is_running = False
         self._frame_event.set()
-        if self._capture_thread and self._capture_thread.is_alive():
-            self._capture_thread.join(timeout=1.0)
-        if self._inference_thread and self._inference_thread.is_alive():
-            self._inference_thread.join(timeout=1.0)
+        for t in (self._capture_thread, self._inference_thread, self._render_thread):
+            if t and t.is_alive():
+                t.join(timeout=1.0)
         logger.info("🛑 [VISION] Vision pipeline stopped.")
 
     # -------------------------------------------------------------------------
@@ -147,13 +158,19 @@ class VisionPipeline:
             active_url = self.stream_url
             try:
                 if not active_url or "192.168.4.1" in active_url:
-                    raise ValueError("No reachable remote camera URL configured")
+                    time.sleep(0.5)
+                    continue
 
                 req = urllib.request.Request(
                     active_url,
-                    headers={"User-Agent": "TEGAR-Vision/2.2"}
+                    headers={"User-Agent": "TEGAR-Vision/2.3"}
                 )
-                stream_obj = urllib.request.urlopen(req, timeout=0.8)
+                stream_obj = urllib.request.urlopen(req, timeout=8.0)
+                try:
+                    if hasattr(stream_obj, "fp") and hasattr(stream_obj.fp, "raw") and hasattr(stream_obj.fp.raw, "_sock"):
+                        stream_obj.fp.raw._sock.settimeout(8.0)
+                except Exception:
+                    pass
 
                 with self._lock:
                     self.latest_metrics["stream_connected"] = True
@@ -161,102 +178,46 @@ class VisionPipeline:
 
                 stream_bytes = b""
                 while self.is_running:
-                    if self.stream_url != active_url:
-                        logger.info(f"🔄 [VISION] URL changed to {self.stream_url}, reconnecting...")
+                    if self.stream_url != active_url or self._force_reconnect:
+                        self._force_reconnect = False
+                        logger.info(f"🔄 [VISION] Reconnecting stream to {self.stream_url}...")
                         break
 
-                    chunk = stream_obj.read(4096)
+                    chunk = stream_obj.fp.read1(4096) if (hasattr(stream_obj, "fp") and hasattr(stream_obj.fp, "read1")) else stream_obj.read(1024)
                     if not chunk:
                         logger.debug("Camera stream ended by host.")
                         break
                     stream_bytes += chunk
 
-                    # If socket accumulated data (e.g. inference delay), keep only latest JPEG
-                    a = stream_bytes.rfind(b"\xff\xd8")
-                    if a != -1:
-                        b = stream_bytes.find(b"\xff\xd9", a)
-                        if b != -1 and b > a:
-                            jpg = stream_bytes[a:b+2]
-                            stream_bytes = stream_bytes[b+2:]
+                    # Fast JPEG boundary extraction (Discards stale frames to avoid lag backlog)
+                    latest_jpg = None
+                    while True:
+                        a = stream_bytes.find(b"\xff\xd8")
+                        if a == -1:
+                            stream_bytes = b""
+                            break
+                        b = stream_bytes.find(b"\xff\xd9", a + 2)
+                        if b == -1:
+                            # Incomplete frame; keep from 'a' onwards for next chunk
+                            stream_bytes = stream_bytes[a:]
+                            break
+                        latest_jpg = stream_bytes[a:b+2]
+                        stream_bytes = stream_bytes[b+2:]
 
-                            # Discard overflow to prevent backlog
-                            if len(stream_bytes) > 16384:
-                                stream_bytes = b""
+                    if latest_jpg is not None:
+                        # Decode only the newest complete frame
+                        frame = cv2.imdecode(np.frombuffer(latest_jpg, dtype=np.uint8), cv2.IMREAD_COLOR)
+                        if frame is not None:
+                            with self._lock:
+                                self.latest_raw_frame = frame
+                                self.last_raw_jpeg = latest_jpg
+                            self._frame_event.set()
 
-                            frame = cv2.imdecode(np.frombuffer(jpg, dtype=np.uint8), cv2.IMREAD_COLOR)
-                            if frame is not None:
-                                with self._lock:
-                                    self.latest_raw_frame = frame
-                                    self.last_raw_jpeg = jpg
-                                self._frame_event.set()
             except Exception as http_err:
-                # HTTP stream unavailable -> Fallback to OpenCV Local UVC / Webcam
-                cap = None
-                fallback_cap = None
-                # Prioritize active cameras with valid lighting (skips pitch-black/covered lenses)
-                for cam_idx in (1, 0, 2):
-                    try:
-                        temp_cap = cv2.VideoCapture(cam_idx, cv2.CAP_DSHOW if os.name == "nt" else cv2.CAP_ANY)
-                        if temp_cap.isOpened():
-                            ret, test_frame = temp_cap.read()
-                            if ret and test_frame is not None:
-                                mean_brightness = float(test_frame.mean())
-                                if mean_brightness > 5.0:
-                                    cap = temp_cap
-                                    logger.info(f"✨ [VISION] Active illuminated camera attached on index {cam_idx} (brightness: {mean_brightness:.1f})")
-                                    break
-                                elif not fallback_cap:
-                                    fallback_cap = temp_cap
-                                    continue
-                            temp_cap.release()
-                    except Exception:
-                        pass
-
-                if not cap and fallback_cap:
-                    cap = fallback_cap
-                    logger.info("⚠️ [VISION] Using fallback camera index.")
-
-                if cap and cap.isOpened():
-                    with self._lock:
-                        self.latest_metrics["stream_connected"] = True
-                        self.latest_metrics["stream_url"] = "Local Camera"
-
-                    last_http_probe = time.time()
-                    while self.is_running:
-                        ret, frame = cap.read()
-                        if not ret or frame is None:
-                            time.sleep(0.03)
-                            continue
-
-                        ret_enc, jpg_buf = cv2.imencode(".jpg", frame, [cv2.IMWRITE_JPEG_QUALITY, 80])
-                        jpg = jpg_buf.tobytes() if ret_enc else None
-
-                        with self._lock:
-                            self.latest_raw_frame = frame
-                            self.last_raw_jpeg = jpg
-                        self._frame_event.set()
-
-                        # Periodically probe if ESP32-CAM HTTP stream has come online
-                        now_probe = time.time()
-                        if now_probe - last_http_probe >= 6.0:
-                            last_http_probe = now_probe
-                            if self.stream_url and self.stream_url != "Local Camera" and "192.168.4.1" not in self.stream_url:
-                                try:
-                                    test_req = urllib.request.Request(self.stream_url, headers={"User-Agent": "TEGAR-Probe/1.0"})
-                                    with urllib.request.urlopen(test_req, timeout=0.5) as probe_res:
-                                        if probe_res.status == 200:
-                                            logger.info(f"🔄 [VISION] ESP32-CAM stream discovered at {self.stream_url}, switching from local cam!")
-                                            break
-                                except Exception:
-                                    pass
-
-                        time.sleep(0.033) # ~30 FPS
-
-                    cap.release()
-                else:
-                    with self._lock:
-                        self.latest_metrics["stream_connected"] = False
-                    time.sleep(1.0)
+                with self._lock:
+                    self.latest_metrics["stream_connected"] = False
+                logger.warning(f"⚠️ [VISION] HTTP stream glitch: {http_err}. Retrying connection...")
+                time.sleep(0.5)
             finally:
                 if stream_obj:
                     try:
@@ -265,182 +226,220 @@ class VisionPipeline:
                         pass
 
     # -------------------------------------------------------------------------
-    # Worker 2: MediaPipe Pose Inference & Ergonomic Skeleton Drawing
+    # Worker 2: Asynchronous MediaPipe Pose Inference (~7 Hz on CPU)
     # -------------------------------------------------------------------------
     def _inference_worker(self):
-        """Processes latest raw frame, extracts pose landmarks, and draws skeleton."""
+        """Asynchronously extracts pose landmarks at ~7 Hz without blocking video rendering."""
+        while self.is_running:
+            time.sleep(0.12) # ~7 Hz inference interval: lightweight on CPU!
+
+            if not self.landmarker or not HAS_OPENCV:
+                continue
+
+            with self._lock:
+                frame_to_detect = None if self.latest_raw_frame is None else self.latest_raw_frame.copy()
+
+            if frame_to_detect is None:
+                continue
+
+            try:
+                rgb_frame = cv2.cvtColor(frame_to_detect, cv2.COLOR_BGR2RGB)
+                mp_image = mp.Image(image_format=mp.ImageFormat.SRGB, data=rgb_frame)
+                result = self.landmarker.detect(mp_image)
+
+                if result and result.pose_landmarks and len(result.pose_landmarks) > 0:
+                    landmarks = result.pose_landmarks[0]
+
+                    # Key anatomical points for ergonomics
+                    nose = landmarks[0]
+                    left_ear = landmarks[7]
+                    right_ear = landmarks[8]
+                    left_shoulder = landmarks[11]
+                    right_shoulder = landmarks[12]
+
+                    # Midpoint of ears (head center)
+                    head_x = (left_ear.x + right_ear.x) / 2.0
+                    head_y = (left_ear.y + right_ear.y) / 2.0
+
+                    # Midpoint of shoulders (upper spine center)
+                    mid_sh_x = (left_shoulder.x + right_shoulder.x) / 2.0
+                    mid_sh_y = (left_shoulder.y + right_shoulder.y) / 2.0
+
+                    # 1. Cervical Neck Forward Tilt Angle (degrees from vertical)
+                    dx = abs(head_x - mid_sh_x)
+                    dy = max(0.001, abs(mid_sh_y - head_y))
+                    raw_neck = math.degrees(math.atan2(dx, dy))
+                    neck_angle = round(min(50.0, raw_neck), 1)
+
+                    # 2. Shoulder Slope / Lateral Asymmetry
+                    sh_dx = max(0.001, abs(right_shoulder.x - left_shoulder.x))
+                    sh_dy = abs(right_shoulder.y - left_shoulder.y)
+                    raw_sh = math.degrees(math.atan2(sh_dy, sh_dx))
+                    shoulder_slope = round(min(30.0, raw_sh), 1)
+
+                    # 3. Slouch & Thoracic Kyphosis Analysis ("Membungkuk")
+                    shoulder_span = math.sqrt((right_shoulder.x - left_shoulder.x)**2 + (right_shoulder.y - left_shoulder.y)**2)
+                    vert_elevation = mid_sh_y - nose.y
+                    slouch_ratio = round(vert_elevation / max(0.05, shoulder_span), 2)
+
+                    if slouch_ratio < 0.38 or neck_angle > 23.0:
+                        is_slouching = True
+                        slouch_label = "MEMBUNGKUK"
+                    elif slouch_ratio < 0.46 or neck_angle > 16.0:
+                        is_slouching = False
+                        slouch_label = "CENDERUNG BUNGKUK"
+                    else:
+                        is_slouching = False
+                        slouch_label = "TEGAP"
+
+                    if is_slouching or neck_angle > 25.0 or shoulder_slope > 14.0:
+                        vis_status = "BAHAYA"
+                    elif slouch_label == "CENDERUNG BUNGKUK" or neck_angle > 12.0 or shoulder_slope > 7.0:
+                        vis_status = "WASPADA"
+                    else:
+                        vis_status = "AMAN"
+
+                    with self._lock:
+                        self.cached_landmarks = {
+                            "landmarks": landmarks,
+                            "head_x": head_x,
+                            "head_y": head_y,
+                            "mid_sh_x": mid_sh_x,
+                            "mid_sh_y": mid_sh_y,
+                            "neck_angle": neck_angle,
+                            "shoulder_slope": shoulder_slope,
+                            "slouch_ratio": slouch_ratio,
+                            "is_slouching": is_slouching,
+                            "slouch_label": slouch_label,
+                            "vis_status": vis_status,
+                            "person_detected": True
+                        }
+                        self.latest_metrics.update({
+                            "person_detected": True,
+                            "neck_angle": neck_angle,
+                            "shoulder_slope": shoulder_slope,
+                            "slouch_ratio": slouch_ratio,
+                            "is_slouching": is_slouching,
+                            "slouch_label": slouch_label,
+                            "visual_status": vis_status,
+                            "timestamp": round(time.time() * 1000, 2)
+                        })
+                else:
+                    with self._lock:
+                        self.cached_landmarks = None
+                        self.latest_metrics.update({
+                            "person_detected": False,
+                            "neck_angle": None,
+                            "shoulder_slope": None,
+                            "slouch_ratio": None,
+                            "is_slouching": False,
+                            "slouch_label": "TEGAP",
+                            "visual_status": "STANDBY",
+                            "timestamp": round(time.time() * 1000, 2)
+                        })
+            except Exception as e:
+                logger.debug(f"Pose inference note: {e}")
+
+    # -------------------------------------------------------------------------
+    # Worker 3: High-Speed Visual Compositor (25-30 FPS Render Loop)
+    # -------------------------------------------------------------------------
+    def _render_worker(self):
+        """Blits cached landmarks onto raw frames at high framerate (25-30 FPS)."""
         if not HAS_OPENCV:
             return
 
+        # Colors (BGR for OpenCV):
+        COLOR_BONE = (233, 100, 151)    # Brand Purple (#9764E9)
+        COLOR_GREEN = (118, 230, 0)     # AMAN
+        COLOR_YELLOW = (0, 190, 255)    # WASPADA
+        COLOR_RED = (60, 60, 255)       # BAHAYA
+        COLOR_CYAN = (255, 220, 0)      # Cervical angle line
+
         frame_count = 0
         fps_timer = time.time()
-        current_fps = 0.0
-
-        # Colors (BGR for OpenCV):
-        # Brand Purple (#9764E9) -> B:233, G:100, R:151
-        COLOR_BONE = (233, 100, 151)
-        COLOR_GREEN = (118, 230, 0)    # AMAN
-        COLOR_YELLOW = (0, 190, 255)   # WASPADA
-        COLOR_RED = (60, 60, 255)      # BAHAYA
-        COLOR_CYAN = (255, 220, 0)     # Cervical angle line
+        measured_fps = 25.0
 
         while self.is_running:
-            # Wait for capture worker to signal a new frame
-            got_frame = self._frame_event.wait(timeout=0.1)
-            self._frame_event.clear()
+            start_t = time.time()
 
             with self._lock:
                 raw_frame = self.latest_raw_frame
+                pose_info = dict(self.cached_landmarks) if self.cached_landmarks else None
 
             if raw_frame is None:
-                time.sleep(0.01)
+                time.sleep(0.03)
                 continue
 
             frame = raw_frame.copy()
             h, w = frame.shape[:2]
 
-            now = time.time()
             frame_count += 1
+            now = time.time()
             if now - fps_timer >= 1.0:
-                current_fps = round(frame_count / (now - fps_timer), 1)
+                measured_fps = round(frame_count / (now - fps_timer), 1)
                 frame_count = 0
                 fps_timer = now
+                with self._lock:
+                    self.latest_metrics["ai_fps"] = measured_fps
 
-            person_found = False
-            neck_angle = None
-            shoulder_slope = None
-            slouch_ratio = None
-            is_slouching = False
-            slouch_label = "TEGAP"
-            vis_status = "AMAN"
+            if pose_info and pose_info.get("person_detected"):
+                landmarks = pose_info["landmarks"]
+                vis_status = pose_info.get("vis_status", "AMAN")
+                slouch_label = pose_info.get("slouch_label", "TEGAP")
+                neck_angle = pose_info.get("neck_angle")
+                is_slouching = pose_info.get("is_slouching", False)
 
-            if self.landmarker:
-                try:
-                    rgb_frame = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
-                    mp_image = mp.Image(image_format=mp.ImageFormat.SRGB, data=rgb_frame)
-                    result = self.landmarker.detect(mp_image)
+                joint_color = COLOR_GREEN if vis_status == "AMAN" else (COLOR_YELLOW if vis_status == "WASPADA" else COLOR_RED)
 
-                    if result and result.pose_landmarks and len(result.pose_landmarks) > 0:
-                        person_found = True
-                        landmarks = result.pose_landmarks[0]
+                # Draw anatomical upper-body bones (#9764E9 Brand Purple)
+                for conn in mp_vision.PoseLandmarksConnections.POSE_LANDMARKS:
+                    if conn.start <= 24 and conn.end <= 24:
+                        p1 = landmarks[conn.start]
+                        p2 = landmarks[conn.end]
+                        pt1 = (int(p1.x * w), int(p1.y * h))
+                        pt2 = (int(p2.x * w), int(p2.y * h))
+                        cv2.line(frame, pt1, pt2, COLOR_BONE, 2, cv2.LINE_AA)
 
-                        # Key anatomical points for ergonomics
-                        nose = landmarks[0]
-                        left_ear = landmarks[7]
-                        right_ear = landmarks[8]
-                        left_shoulder = landmarks[11]
-                        right_shoulder = landmarks[12]
+                # Draw cervical neck line (Head center to Shoulder midpoint)
+                head_pt = (int(pose_info["head_x"] * w), int(pose_info["head_y"] * h))
+                sh_pt = (int(pose_info["mid_sh_x"] * w), int(pose_info["mid_sh_y"] * h))
+                cv2.line(frame, head_pt, sh_pt, COLOR_CYAN, 2, cv2.LINE_AA)
 
-                        # Calculate midpoint of ears (head center)
-                        head_x = (left_ear.x + right_ear.x) / 2.0
-                        head_y = (left_ear.y + right_ear.y) / 2.0
+                # Draw landmark circles
+                for idx in range(min(25, len(landmarks))):
+                    lm = landmarks[idx]
+                    pt = (int(lm.x * w), int(lm.y * h))
+                    cv2.circle(frame, pt, 4, joint_color, -1, cv2.LINE_AA)
+                    cv2.circle(frame, pt, 5, (255, 255, 255), 1, cv2.LINE_AA)
 
-                        # Calculate midpoint of shoulders (upper spine center)
-                        mid_sh_x = (left_shoulder.x + right_shoulder.x) / 2.0
-                        mid_sh_y = (left_shoulder.y + right_shoulder.y) / 2.0
+                # Top HUD Bar Overlay
+                overlay = frame.copy()
+                cv2.rectangle(overlay, (0, 0), (w, 26), (15, 13, 9), -1)
+                cv2.addWeighted(overlay, 0.75, frame, 0.25, 0, frame)
 
-                        # 1. Cervical Neck Forward Tilt Angle (degrees from vertical)
-                        dx = abs(head_x - mid_sh_x)
-                        dy = max(0.001, abs(mid_sh_y - head_y))
-                        raw_neck = math.degrees(math.atan2(dx, dy))
-                        neck_angle = round(min(50.0, raw_neck), 1)
+                status_color = COLOR_GREEN if vis_status == "AMAN" else (COLOR_YELLOW if vis_status == "WASPADA" else COLOR_RED)
+                hud_text = f"TEGAR AI | NECK: {neck_angle if neck_angle is not None else '--'} DEG | {vis_status} | {slouch_label}"
+                cv2.putText(frame, hud_text, (8, 18), cv2.FONT_HERSHEY_SIMPLEX, 0.38, (255, 255, 255), 1, cv2.LINE_AA)
+                cv2.circle(frame, (w - 14, 13), 5, status_color, -1, cv2.LINE_AA)
 
-                        # 2. Shoulder Slope / Lateral Asymmetry
-                        sh_dx = max(0.001, abs(right_shoulder.x - left_shoulder.x))
-                        sh_dy = abs(right_shoulder.y - left_shoulder.y)
-                        raw_sh = math.degrees(math.atan2(sh_dy, sh_dx))
-                        shoulder_slope = round(min(30.0, raw_sh), 1)
-
-                        # 3. Slouch & Thoracic Kyphosis Analysis ("Membungkuk")
-                        # Normalized vertical elevation between nose and shoulder midpoint against shoulder span
-                        shoulder_span = math.sqrt((right_shoulder.x - left_shoulder.x)**2 + (right_shoulder.y - left_shoulder.y)**2)
-                        vert_elevation = mid_sh_y - nose.y
-                        slouch_ratio = round(vert_elevation / max(0.05, shoulder_span), 2)
-
-                        # Slouch detection thresholds:
-                        # - Upright (Tegap): slouch_ratio >= 0.50, neck_angle <= 18°
-                        # - Mild Slouch (Cenderung Bungkuk): slouch_ratio < 0.45 or neck_angle > 18°
-                        # - Severe Slouch (Membungkuk): slouch_ratio < 0.38 or neck_angle > 23°
-                        if slouch_ratio < 0.38 or neck_angle > 23.0:
-                            is_slouching = True
-                            slouch_label = "MEMBUNGKUK"
-                        elif slouch_ratio < 0.46 or neck_angle > 16.0:
-                            is_slouching = False
-                            slouch_label = "CENDERUNG BUNGKUK"
-                        else:
-                            is_slouching = False
-                            slouch_label = "TEGAP"
-
-                        # Determine visual validation posture status (Ground Truth Validator)
-                        if is_slouching or neck_angle > 25.0 or shoulder_slope > 14.0:
-                            vis_status = "BAHAYA"
-                        elif slouch_label == "CENDERUNG BUNGKUK" or neck_angle > 12.0 or shoulder_slope > 7.0:
-                            vis_status = "WASPADA"
-                        else:
-                            vis_status = "AMAN"
-
-                        joint_color = COLOR_GREEN if vis_status == "AMAN" else (COLOR_YELLOW if vis_status == "WASPADA" else COLOR_RED)
-
-                        # Draw anatomical upper-body bones (#9764E9 Brand Purple)
-                        for conn in mp_vision.PoseLandmarksConnections.POSE_LANDMARKS:
-                            if conn.start <= 24 and conn.end <= 24:
-                                p1 = landmarks[conn.start]
-                                p2 = landmarks[conn.end]
-                                pt1 = (int(p1.x * w), int(p1.y * h))
-                                pt2 = (int(p2.x * w), int(p2.y * h))
-                                cv2.line(frame, pt1, pt2, COLOR_BONE, 2, cv2.LINE_AA)
-
-                        # Draw cervical neck line (Head center to Shoulder midpoint)
-                        head_pt = (int(head_x * w), int(head_y * h))
-                        sh_pt = (int(mid_sh_x * w), int(mid_sh_y * h))
-                        cv2.line(frame, head_pt, sh_pt, COLOR_CYAN, 2, cv2.LINE_AA)
-
-                        # Draw landmark circles
-                        for idx in range(min(25, len(landmarks))):
-                            lm = landmarks[idx]
-                            pt = (int(lm.x * w), int(lm.y * h))
-                            cv2.circle(frame, pt, 4, joint_color, -1, cv2.LINE_AA)
-                            cv2.circle(frame, pt, 5, (255, 255, 255), 1, cv2.LINE_AA)
-                except Exception as det_err:
-                    logger.debug(f"Pose detection note: {det_err}")
-
-            # Top HUD Bar Overlay
-            overlay = frame.copy()
-            cv2.rectangle(overlay, (0, 0), (w, 26), (15, 13, 9), -1)
-            cv2.addWeighted(overlay, 0.75, frame, 0.25, 0, frame)
-
-            status_color = COLOR_GREEN if vis_status == "AMAN" else (COLOR_YELLOW if vis_status == "WASPADA" else COLOR_RED)
-            hud_text = f"TEGAR AI | NECK: {neck_angle if neck_angle is not None else '--'} DEG | {vis_status} | {slouch_label}"
-            cv2.putText(frame, hud_text, (8, 18), cv2.FONT_HERSHEY_SIMPLEX, 0.38, (255, 255, 255), 1, cv2.LINE_AA)
-            cv2.circle(frame, (w - 14, 13), 5, status_color, -1, cv2.LINE_AA)
-
-            # Prominent On-Screen Slouch Alert if User is Hunching ("Membungkuk")
-            if is_slouching:
-                alert_overlay = frame.copy()
-                cv2.rectangle(alert_overlay, (int(w * 0.15), h - 34), (int(w * 0.85), h - 8), (20, 20, 200), -1)
-                cv2.addWeighted(alert_overlay, 0.85, frame, 0.15, 0, frame)
-                cv2.putText(frame, "PERINGATAN: TUBUH MEMBUNGKUK!", (int(w * 0.18), h - 16),
-                            cv2.FONT_HERSHEY_SIMPLEX, 0.44, (255, 255, 255), 1, cv2.LINE_AA)
+                # Prominent On-Screen Slouch Alert if User is Hunching ("Membungkuk")
+                if is_slouching:
+                    alert_overlay = frame.copy()
+                    cv2.rectangle(alert_overlay, (int(w * 0.15), h - 34), (int(w * 0.85), h - 8), (20, 20, 200), -1)
+                    cv2.addWeighted(alert_overlay, 0.85, frame, 0.15, 0, frame)
+                    cv2.putText(frame, "PERINGATAN: TUBUH MEMBUNGKUK!", (int(w * 0.18), h - 16),
+                                cv2.FONT_HERSHEY_SIMPLEX, 0.44, (255, 255, 255), 1, cv2.LINE_AA)
 
             ret_enc, jpeg_buf = cv2.imencode(".jpg", frame, [cv2.IMWRITE_JPEG_QUALITY, 80])
-            annotated_bytes = jpeg_buf.tobytes() if ret_enc else None
-
-            with self._lock:
-                self.latest_metrics = {
-                    "person_detected": person_found,
-                    "neck_angle": neck_angle,
-                    "shoulder_slope": shoulder_slope,
-                    "slouch_ratio": slouch_ratio,
-                    "is_slouching": is_slouching,
-                    "slouch_label": slouch_label,
-                    "visual_status": vis_status if person_found else "STANDBY",
-                    "ai_fps": current_fps,
-                    "timestamp": round(now * 1000, 2),
-                    "stream_connected": True,
-                    "stream_url": self.stream_url
-                }
-                if annotated_bytes:
+            if ret_enc:
+                annotated_bytes = jpeg_buf.tobytes()
+                with self._lock:
                     self.last_annotated_jpeg = annotated_bytes
+
+            # Pace render loop to ~28-30 FPS (33ms per frame)
+            elapsed = time.time() - start_t
+            sleep_time = max(0.005, 0.033 - elapsed)
+            time.sleep(sleep_time)
 
     def get_metrics(self) -> Dict[str, Any]:
         """Returns thread-safe copy of latest vision metrics."""
@@ -474,4 +473,4 @@ class VisionPipeline:
             if payload:
                 yield (b"--frame\r\n"
                        b"Content-Type: image/jpeg\r\n\r\n" + payload + b"\r\n")
-            time.sleep(0.035) # ~28 FPS
+            time.sleep(0.033) # ~30 FPS delivery

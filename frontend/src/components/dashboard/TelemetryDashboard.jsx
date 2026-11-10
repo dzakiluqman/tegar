@@ -10,8 +10,7 @@ import {
   Sliders,
   LogOut,
   RefreshCw,
-  Camera,
-  CameraOff,
+  RefreshCcwDot,
   Ruler,
   Compass,
   Video,
@@ -35,6 +34,7 @@ import {
   insertPostureAuditLog,
   getOrCreateUserDevice,
   saveCalibrationOffset,
+  getWIBTimestamp,
 } from '../../lib/supabase';
 
 // Semicircular Gauge for Pitch (MPU-6050)
@@ -379,12 +379,8 @@ export default function TelemetryDashboard({ onNavigateTab }) {
   const [isNotificationsOpen, setIsNotificationsOpen] = useState(false);
   const [hoveredGraphPoint, setHoveredGraphPoint] = useState(null);
   const [isRecalibrating, setIsRecalibrating] = useState(false);
-  const [cameraActive, setCameraActive] = useState(false);
   const [aiFps, setAiFps] = useState(0.0);
-  const [cameraSource, setCameraSource] = useState('esp32s3'); // 'esp32s3' | 'webcam'
-  const [streamMode, setStreamMode] = useState('annotated'); // 'annotated' | 'raw'
-  const [testingActuators, setTestingActuators] = useState(false);
-  const [actuatorMsg, setActuatorMsg] = useState(null);
+  const [streamMode] = useState('annotated');
   const [espCamStreamUrl, setEspCamStreamUrl] = useState('');
   const [espCamIp, setEspCamIp] = useState('');
   const [espCamActive, setEspCamActive] = useState(true);
@@ -392,22 +388,6 @@ export default function TelemetryDashboard({ onNavigateTab }) {
   const [customStreamUrl, setCustomStreamUrl] = useState('');
   const [streamKey, setStreamKey] = useState(Date.now());
   const lastGraphUpdateRef = useRef(0);
-
-  const handleTestActuators = async () => {
-    setTestingActuators(true);
-    setActuatorMsg('Testing actuators...');
-    try {
-      const res = await fetch('http://127.0.0.1:8000/api/actuators/test', { method: 'POST' });
-      const d = await res.json();
-      setActuatorMsg(d.message || 'Actuator test dispatched');
-      setTimeout(() => setActuatorMsg(null), 3500);
-    } catch (err) {
-      setActuatorMsg('Could not reach backend API');
-      setTimeout(() => setActuatorMsg(null), 3500);
-    } finally {
-      setTestingActuators(false);
-    }
-  };
 
   // Pure Real-Time Sensor Telemetry State (Zero Simulation Data)
   const [distance, setDistance] = useState(null);
@@ -448,7 +428,6 @@ export default function TelemetryDashboard({ onNavigateTab }) {
     },
   ]);
 
-  const videoRef = useRef(null);
   const wsRef = useRef(null);
 
   // Session & Telemetry Batching Refs
@@ -552,94 +531,199 @@ export default function TelemetryDashboard({ onNavigateTab }) {
     }
   }, [user?.id]);
 
-  // Plug-and-Play (PnP) Web Serial API Handler (For Vercel & Direct USB Ingestion)
-  const handleToggleWebSerial = async () => {
-    if (webSerialConnected) {
-      await webSerialDriver.disconnect();
-      setWebSerialConnected(false);
-      setConnectedPort(null);
-      setHardwareMode('STANDBY');
-      setPostureStatus('STANDBY');
-      return;
-    }
+  // Unified Telemetry Processing (Used by both Web Serial PnP & WebSocket)
+  const processTelemetryPacket = useCallback((data) => {
+    if (!data) return;
+    const curDist = data.distance !== undefined && data.distance !== null ? Number(data.distance) : null;
+    const curPitch = data.pitch !== undefined && data.pitch !== null ? Number(data.pitch) : null;
+    const currentStatus = (data.status || 'AMAN').toUpperCase();
 
-    setWebSerialConnecting(true);
-    try {
-      webSerialDriver.onTelemetry = (data) => {
-        setHardwareMode('HARDWARE');
-        const curDist = data.distance !== undefined && data.distance !== null ? Number(data.distance) : null;
-        const curPitch = data.pitch !== undefined && data.pitch !== null ? Number(data.pitch) : null;
-        const curStatus = (data.status || 'AMAN').toUpperCase();
+    const isLiveHardware = (
+      data.mode === 'HARDWARE' ||
+      data.mode === 'HARDWARE_PARTIAL' ||
+      curDist !== null ||
+      curPitch !== null ||
+      webSerialDriver.isConnected
+    );
 
-        if (curDist !== null) {
-          setDistance(curDist);
-          setSessionMinDist((prev) => (prev === null ? curDist : Math.min(prev, curDist)));
-          setSessionMaxDist((prev) => (prev === null ? curDist : Math.max(prev, curDist)));
+    if (isLiveHardware) {
+      setHardwareMode('HARDWARE');
+      setPostureStatus(currentStatus);
+
+      if (curDist !== null) {
+        setDistance(curDist);
+        setSessionMinDist((prev) => (prev === null ? curDist : Math.min(prev, curDist)));
+        setSessionMaxDist((prev) => (prev === null ? curDist : Math.max(prev, curDist)));
+      }
+      if (curPitch !== null) {
+        setPitch(curPitch);
+        setSessionMinPitch((prev) => (prev === null ? curPitch : Math.min(prev, curPitch)));
+        setSessionMaxPitch((prev) => (prev === null ? curPitch : Math.max(prev, curPitch)));
+      }
+
+      if (data.is_slouching !== undefined) setIsSlouching(Boolean(data.is_slouching));
+      if (data.slouch_label) setSlouchLabel(data.slouch_label);
+      if (data.visual_status) setVisualStatus(data.visual_status);
+      if (data.neck_angle !== undefined) setNeckAngle(data.neck_angle);
+      if (data.soc_temp) setSocTemp(data.soc_temp);
+      if (data.ai_fps !== undefined && data.ai_fps !== null) {
+        const fpsNum = Number(data.ai_fps);
+        setAiFps(fpsNum);
+        lastAiFpsRef.current = fpsNum;
+      }
+      if (data.cam_stream) {
+        setEspCamStreamUrl(data.cam_stream);
+        setEspCamActive(true);
+      }
+      if (data.cam_ip) {
+        setEspCamIp(data.cam_ip);
+      }
+      if (data.device) {
+        setConnectedPort(data.device);
+      } else if (webSerialDriver.isConnected) {
+        setConnectedPort(webSerialDriver.getPortName() || 'USB CDC (Web Serial PnP)');
+      }
+
+      if (data.timestamp) {
+        const lat = Math.max(2, Math.round(Date.now() - data.timestamp));
+        setLatencyMs(lat);
+      }
+
+      // Update session stats
+      telemetryStatsRef.current.total += 1;
+      if (currentStatus === 'AMAN' || currentStatus === 'SAFE') telemetryStatsRef.current.aman += 1;
+
+      // Ensure active session exists in DB
+      ensureSessionActive();
+
+      // 1. Instant Real-Time Alert (<16ms) on DANGER Transition
+      if ((currentStatus === 'BAHAYA' || currentStatus === 'DANGER') && prevStatusRef.current !== 'BAHAYA' && prevStatusRef.current !== 'DANGER') {
+        if (activeSessionIdRef.current) {
+          const alertDist = curDist !== null ? `${curDist.toFixed(1)} cm` : '--';
+          const alertPitch = curPitch !== null ? `${curPitch.toFixed(1)}°` : '--';
+          insertPostureAuditLog(
+            activeSessionIdRef.current,
+            'TRANSITION_TO_DANGER',
+            `DANGER posture detected: Pitch ${alertPitch}, Distance ${alertDist}`,
+            'CRITICAL'
+          );
         }
-        if (curPitch !== null) {
-          setPitch(curPitch);
-          setSessionMinPitch((prev) => (prev === null ? curPitch : Math.min(prev, curPitch)));
-          setSessionMaxPitch((prev) => (prev === null ? curPitch : Math.max(prev, curPitch)));
-        }
+      }
+      prevStatusRef.current = currentStatus;
 
-        setPostureStatus(curStatus);
-        if (data.is_slouching !== undefined) setIsSlouching(Boolean(data.is_slouching));
-        if (data.slouch_label) setSlouchLabel(data.slouch_label);
-        if (data.visual_status) setVisualStatus(data.visual_status);
-        if (data.neck_angle !== undefined) setNeckAngle(data.neck_angle);
-        if (data.soc_temp) setSocTemp(data.soc_temp);
-        if (data.ai_fps !== undefined && data.ai_fps !== null) setAiFps(Number(data.ai_fps));
-        if (data.cam_stream) {
-          setEspCamStreamUrl(data.cam_stream);
-          setEspCamActive(true);
+      // Slouching ("Membungkuk") Audit Event Alert
+      if (data.is_slouching && !prevSlouchRef.current) {
+        if (activeSessionIdRef.current) {
+          insertPostureAuditLog(
+            activeSessionIdRef.current,
+            'SLOUCH_DETECTED',
+            `MediaPipe camera validator detected slouching/kyphosis (Neck: ${data.neck_angle || '--'}°)`,
+            'CRITICAL'
+          );
         }
+      }
+      prevSlouchRef.current = Boolean(data.is_slouching);
 
-        // Buffer for 2.0s batch flush to Supabase
-        if (curDist !== null || curPitch !== null) {
-          batchBufferRef.current.push({
-            distance: curDist,
-            pitch: curPitch,
-            postur_status: curStatus,
-            ai_fps: data.ai_fps || 30.0,
-            created_at: new Date().toISOString(),
-          });
-        }
+      // 2. Telemetry Batching Buffer (1-2s window)
+      if (curDist !== null || curPitch !== null) {
+        const point = {
+          distance: curDist,
+          pitch: curPitch,
+          postur_status: currentStatus,
+          ai_fps: lastAiFpsRef.current || 0.0,
+          created_at: getWIBTimestamp(),
+        };
+        batchBufferRef.current.push(point);
+      }
 
-        // Append to rolling graph
+      // Append to local rolling graph buffer (throttled to 10 Hz)
+      const nowGraph = Date.now();
+      if (nowGraph - lastGraphUpdateRef.current >= 100) {
+        lastGraphUpdateRef.current = nowGraph;
         const timeStr = new Date().toLocaleTimeString('en-US', { hour12: false });
         setHistoryPoints((prev) => [
           ...prev.slice(-59),
           {
-            timestamp: Date.now(),
+            timestamp: data.timestamp || nowGraph,
             time: timeStr,
             distance: curDist,
             pitch: curPitch,
-            status: curStatus,
+            status: currentStatus,
           },
         ]);
-      };
-
-      webSerialDriver.onStatusChange = (st) => {
-        if (st.connected) {
-          setWebSerialConnected(true);
-          setConnectedPort('USB CDC (PnP Web Serial)');
-          ensureSessionActive();
-        } else {
-          setWebSerialConnected(false);
-          setConnectedPort(null);
-        }
-      };
-
-      await webSerialDriver.connect();
-    } catch (err) {
-      console.warn('WebSerial connect note:', err);
-    } finally {
-      setWebSerialConnecting(false);
+      }
+    } else if ((data.mode === 'STANDBY' || data.status === 'STANDBY') && !webSerialDriver.isConnected) {
+      setHardwareMode('STANDBY');
+      setDistance(null);
+      setPitch(null);
+      setPostureStatus('STANDBY');
+      setLatencyMs(0);
     }
-  };
+  }, [ensureSessionActive]);
+
+  // Plug-and-Play (PnP) Auto-Connect for Web Serial
+  useEffect(() => {
+    // A. Multi-listener registration for live telemetry
+    const unsubTelemetry = webSerialDriver.addTelemetryListener((data) => {
+      processTelemetryPacket(data);
+    });
+
+    // B. Multi-listener registration for connection state
+    const unsubStatus = webSerialDriver.addStatusListener((st) => {
+      if (st.connected) {
+        setWebSerialConnected(true);
+        setConnectedPort(webSerialDriver.getPortName() || 'USB CDC (PnP Web Serial)');
+        setHardwareMode('HARDWARE');
+        ensureSessionActive();
+      } else {
+        setWebSerialConnected(false);
+        setConnectedPort(null);
+      }
+    });
+
+    // C. Hotplug auto-detection
+    webSerialDriver.registerHotplug(async (connected) => {
+      if (connected) {
+        setWebSerialConnected(true);
+        setConnectedPort(webSerialDriver.getPortName() || 'USB CDC (PnP Web Serial)');
+        setHardwareMode('HARDWARE');
+        ensureSessionActive();
+      }
+    });
+
+    // D. Auto-connect previously approved device or sync if already open
+    if (webSerialDriver.isConnected) {
+      setWebSerialConnected(true);
+      setConnectedPort(webSerialDriver.getPortName() || 'USB CDC (PnP Web Serial)');
+      setHardwareMode('HARDWARE');
+      ensureSessionActive();
+      if (webSerialDriver.latestTelemetry) {
+        processTelemetryPacket(webSerialDriver.latestTelemetry);
+      }
+    } else {
+      webSerialDriver.autoConnect().then((connected) => {
+        if (connected) {
+          setWebSerialConnected(true);
+          setConnectedPort(webSerialDriver.getPortName() || 'USB CDC (PnP Web Serial)');
+          setHardwareMode('HARDWARE');
+          ensureSessionActive();
+        }
+      });
+    }
+
+    return () => {
+      unsubTelemetry();
+      unsubStatus();
+    };
+  }, [ensureSessionActive, processTelemetryPacket]);
 
   // Connect to Real-Time WebSocket Telemetry Broker
   useEffect(() => {
+    const isLocal = window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1';
+    if (!isLocal && window.location.protocol === 'https:') {
+      // Running on Vercel over HTTPS: Web Serial handles telemetry directly!
+      return;
+    }
     const wsUrl = `ws://${window.location.hostname || '127.0.0.1'}:8000/ws/telemetry`;
     let ws = null;
     let reconnectTimer = null;
@@ -667,116 +751,9 @@ export default function TelemetryDashboard({ onNavigateTab }) {
             const data = JSON.parse(event.data);
 
             if (data.type === 'telemetry') {
-              if ((data.mode === 'HARDWARE' || data.mode === 'HARDWARE_PARTIAL') && (data.distance !== null || data.pitch !== null)) {
-                const distVal = data.distance !== null && data.distance !== undefined ? Number(data.distance) : null;
-                const pitchVal = data.pitch !== null && data.pitch !== undefined ? Number(data.pitch) : null;
-                const currentStatus = data.status || 'AMAN';
-
-                setDistance(distVal);
-                setPitch(pitchVal);
-                setPostureStatus(currentStatus);
-                setHardwareMode(data.mode);
-
-                if (data.is_slouching !== undefined) setIsSlouching(Boolean(data.is_slouching));
-                if (data.slouch_label) setSlouchLabel(data.slouch_label);
-                if (data.visual_status) setVisualStatus(data.visual_status);
-                if (data.neck_angle !== undefined) setNeckAngle(data.neck_angle);
-                if (data.soc_temp) setSocTemp(data.soc_temp);
-
-                if (distVal !== null) {
-                  setSessionMinDist((prev) => (prev === null ? distVal : Math.min(prev, distVal)));
-                  setSessionMaxDist((prev) => (prev === null ? distVal : Math.max(prev, distVal)));
-                }
-                if (pitchVal !== null) {
-                  setSessionMinPitch((prev) => (prev === null ? pitchVal : Math.min(prev, pitchVal)));
-                  setSessionMaxPitch((prev) => (prev === null ? pitchVal : Math.max(prev, pitchVal)));
-                }
-
-                if (data.device) setConnectedPort(data.device);
-                if (data.cam_stream) {
-                  setEspCamStreamUrl(data.cam_stream);
-                  setEspCamActive(true);
-                }
-                if (data.cam_ip) {
-                  setEspCamIp(data.cam_ip);
-                }
-                if (data.ai_fps !== undefined && data.ai_fps !== null) {
-                  setAiFps(Number(data.ai_fps));
-                }
-                if (data.timestamp) {
-                  const lat = Math.max(2, Math.round(Date.now() - data.timestamp));
-                  setLatencyMs(lat);
-                }
-
-                // Update session stats
-                telemetryStatsRef.current.total += 1;
-                if (currentStatus === 'AMAN' || currentStatus === 'SAFE') telemetryStatsRef.current.aman += 1;
-
-                // Ensure active session exists in DB
-                ensureSessionActive();
-
-                // 1. Instant Real-Time Alert (<16ms) on DANGER Transition
-                if ((currentStatus === 'BAHAYA' || currentStatus === 'DANGER') && prevStatusRef.current !== 'BAHAYA' && prevStatusRef.current !== 'DANGER') {
-                  if (activeSessionIdRef.current) {
-                    const alertDist = distVal !== null ? `${distVal.toFixed(1)} cm` : '--';
-                    const alertPitch = pitchVal !== null ? `${pitchVal.toFixed(1)}°` : '--';
-                    insertPostureAuditLog(
-                      activeSessionIdRef.current,
-                      'TRANSITION_TO_DANGER',
-                      `DANGER posture detected: Pitch ${alertPitch}, Distance ${alertDist}`,
-                      'CRITICAL'
-                    );
-                  }
-                }
-                prevStatusRef.current = currentStatus;
-
-                // Slouching ("Membungkuk") Audit Event Alert
-                if (data.is_slouching && !prevSlouchRef.current) {
-                  if (activeSessionIdRef.current) {
-                    insertPostureAuditLog(
-                      activeSessionIdRef.current,
-                      'SLOUCH_DETECTED',
-                      `MediaPipe camera validator detected slouching/kyphosis (Neck: ${data.neck_angle || '--'}°)`,
-                      'CRITICAL'
-                    );
-                  }
-                }
-                prevSlouchRef.current = Boolean(data.is_slouching);
-
-                // 2. Telemetry Batching Buffer (1-2s window)
-                if (distVal !== null || pitchVal !== null) {
-                  const point = {
-                    distance: distVal,
-                    pitch: pitchVal,
-                    postur_status: currentStatus,
-                    ai_fps: lastAiFpsRef.current || 0.0,
-                    created_at: new Date().toISOString(),
-                  };
-                  batchBufferRef.current.push(point);
-                }
-
-                // Append to local rolling graph buffer (throttled to 10 Hz to eliminate React re-render lag)
-                const nowGraph = Date.now();
-                if (nowGraph - lastGraphUpdateRef.current >= 100) {
-                  lastGraphUpdateRef.current = nowGraph;
-                  const timeStr = new Date().toLocaleTimeString('en-US', { hour12: false });
-                  setHistoryPoints((prev) => [
-                    ...prev.slice(-59),
-                    {
-                      timestamp: data.timestamp || nowGraph,
-                      time: timeStr,
-                      distance: distVal,
-                      pitch: pitchVal,
-                      status: currentStatus,
-                    },
-                  ]);
-                }
-              } else if (data.mode === 'STANDBY' || data.status === 'STANDBY') {
-                setHardwareMode('STANDBY');
-                setDistance(null);
-                setPitch(null);
-                setPostureStatus('STANDBY');
-                setLatencyMs(0);
+              // Ingest backend telemetry only if it carries real hardware data, or if Web Serial is inactive
+              if (!webSerialDriver.isConnected || (data.mode === 'HARDWARE' || data.distance !== null)) {
+                processTelemetryPacket(data);
               }
             } else if (data.type === 'device_status') {
               if (data.status === 'connected') {
@@ -792,7 +769,7 @@ export default function TelemetryDashboard({ onNavigateTab }) {
                   ...prev.slice(0, 40),
                 ]);
                 ensureSessionActive();
-              } else {
+              } else if (!webSerialDriver.isConnected) {
                 setHardwareMode('STANDBY');
                 setConnectedPort(null);
                 setDistance(null);
@@ -847,15 +824,52 @@ export default function TelemetryDashboard({ onNavigateTab }) {
     };
   }, [ensureSessionActive, user?.id]);
 
-  // Periodic Telemetry Batching Interval (Flushes downsampled batch every 2.0s per IoT best practice)
+  // Periodic Telemetry Batching Interval (Aggregates 5.0s Window Average per IoT Standard)
   useEffect(() => {
     const batchInterval = setInterval(() => {
       if (activeSessionIdRef.current && batchBufferRef.current.length > 0) {
-        const toFlush = [...batchBufferRef.current];
+        const rawSamples = [...batchBufferRef.current];
         batchBufferRef.current = [];
-        insertTelemetryLogsBatch(activeSessionIdRef.current, toFlush);
+
+        const valid = rawSamples.filter(
+          (p) =>
+            p &&
+            p.distance !== null &&
+            p.distance !== undefined &&
+            p.pitch !== null &&
+            p.pitch !== undefined
+        );
+
+        if (valid.length > 0) {
+          const sumDist = valid.reduce((acc, p) => acc + Number(p.distance), 0);
+          const sumPitch = valid.reduce((acc, p) => acc + Number(p.pitch), 0);
+          const sumFps = valid.reduce((acc, p) => acc + Number(p.ai_fps || 0), 0);
+
+          const avgDist = Number((sumDist / valid.length).toFixed(1));
+          const avgPitch = Number((sumPitch / valid.length).toFixed(1));
+          const avgFps = Number((sumFps / valid.length).toFixed(1));
+
+          // Posture Status: Prioritize hazard states (BAHAYA > WASPADA > AMAN)
+          let dominantStatus = 'AMAN';
+          if (valid.some((p) => p.postur_status === 'BAHAYA' || p.status === 'BAHAYA')) {
+            dominantStatus = 'BAHAYA';
+          } else if (valid.some((p) => p.postur_status === 'WASPADA' || p.status === 'WASPADA')) {
+            dominantStatus = 'WASPADA';
+          }
+
+          const aggregatedRecord = {
+            distance: avgDist,
+            pitch: avgPitch,
+            postur_status: dominantStatus,
+            ai_fps: avgFps,
+            created_at: getWIBTimestamp(),
+          };
+
+          // Inserts EXACTLY 1 row per 5 seconds! (12 records per minute)
+          insertTelemetryLogsBatch(activeSessionIdRef.current, [aggregatedRecord]);
+        }
       }
-    }, 2000);
+    }, 5000);
 
     return () => clearInterval(batchInterval);
   }, []);
@@ -879,34 +893,6 @@ export default function TelemetryDashboard({ onNavigateTab }) {
       handleUnload();
     };
   }, []);
-
-  // WebCam Handler & Dynamic AI FPS loop
-  const toggleCamera = async () => {
-    if (cameraActive) {
-      if (videoRef.current && videoRef.current.srcObject) {
-        videoRef.current.srcObject.getTracks().forEach((track) => track.stop());
-        videoRef.current.srcObject = null;
-      }
-      setCameraActive(false);
-      setAiFps(0.0);
-      lastAiFpsRef.current = 0.0;
-    } else {
-      try {
-        const stream = await navigator.mediaDevices.getUserMedia({
-          video: { width: 640, height: 480 },
-        });
-        if (videoRef.current) {
-          videoRef.current.srcObject = stream;
-          videoRef.current.play();
-        }
-        setCameraActive(true);
-        setAiFps(30.0);
-        lastAiFpsRef.current = 30.0;
-      } catch (err) {
-        console.warn('Camera permission unavailable:', err);
-      }
-    }
-  };
 
   // 1-Click Zero-Point Ergonomic Recalibration Action
   const handleRecalibrate = async () => {
@@ -1013,21 +999,6 @@ export default function TelemetryDashboard({ onNavigateTab }) {
         </div>
 
         <div className="flex items-center gap-3 sm:gap-4 ml-auto relative">
-          {/* Plug-and-Play (PnP) Web Serial Connect Button */}
-          <button
-            onClick={handleToggleWebSerial}
-            disabled={webSerialConnecting}
-            className={`rounded-full px-4 py-2 text-xs font-mono font-medium flex items-center gap-2 transition-all cursor-pointer border ${
-              webSerialConnected
-                ? 'bg-emerald-950/50 border-emerald-500/50 text-emerald-300 shadow-[0_0_12px_rgba(16,185,129,0.25)]'
-                : 'bg-purple-950/40 border-purple-500/40 text-purple-300 hover:bg-purple-900/50 hover:border-purple-400/60'
-            }`}
-            title={webSerialConnected ? 'Click to Disconnect USB Serial' : 'Plug in ESP32-S3 USB cable and click to connect directly in browser'}
-          >
-            <Zap className={`w-3.5 h-3.5 ${webSerialConnected ? 'text-emerald-400' : 'text-purple-400'}`} />
-            <span>{webSerialConnected ? 'USB Connected (PnP)' : webSerialConnecting ? 'Scanning...' : 'Scan & Connect USB'}</span>
-          </button>
-
           {/* Notification Bell */}
           <div className="relative">
             <button
@@ -1316,177 +1287,50 @@ export default function TelemetryDashboard({ onNavigateTab }) {
             </div>
           </div>
 
-          {/* ROW 1 - RIGHT: Dual-Source Camera Stream (ESP32-S3-CAM Wi-Fi / Laptop Webcam) */}
+          {/* ROW 1 - RIGHT: AI MediaPipe Pose Stream (ESP32-S3-CAM OV5640) */}
           <div className="lg:col-span-5 xl:col-span-4 h-full">
             <div className={`rounded-3xl p-6 border ${theme.card} backdrop-blur-md flex flex-col justify-between h-full`}>
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="flex items-center gap-2">
-                  <Video className="w-4 h-4 text-[#9764E9]" />
-                  <span className="font-medium text-sm sm:text-base">
-                    {cameraSource === 'esp32s3' ? 'ESP32-S3-CAM Feed' : 'AI MediaPipe Pose Stream'}
+              {/* Header: Exact match to user mockup */}
+              <div className="flex items-center justify-between">
+                <div className="flex items-center gap-2.5">
+                  <RefreshCcwDot className="w-5 h-5 text-[#9764E9]" />
+                  <span className="font-medium text-sm sm:text-base text-white tracking-tight">
+                    AI MediaPipe Pose Stream
                   </span>
                 </div>
-
-                {/* Controls: Actuator Test + Stream Mode + Source Switcher */}
-                <div className="flex items-center gap-1.5 flex-wrap">
-                  {/* Test Actuators Button */}
-                  <button
-                    onClick={handleTestActuators}
-                    disabled={testingActuators}
-                    title="Test Traffic Light LEDs (Red/Yel/Grn) and Buzzer"
-                    className="flex items-center gap-1 px-2.5 py-1 rounded-full text-[10px] font-mono bg-slate-900/80 hover:bg-slate-800 text-amber-300 border border-amber-500/30 transition-all cursor-pointer disabled:opacity-50"
-                  >
-                    <Sliders className="w-3 h-3 text-amber-400" />
-                    <span>{testingActuators ? 'Testing...' : 'Test Actuators'}</span>
-                  </button>
-
-                  {/* Mode Switcher for ESP32-CAM */}
-                  {cameraSource === 'esp32s3' && (
-                    <div className="flex items-center gap-0.5 bg-slate-900/80 p-0.5 rounded-full border border-slate-800">
-                      <button
-                        onClick={() => { setCustomStreamUrl(''); setStreamMode('annotated'); }}
-                        className={`px-2 py-0.5 rounded-full text-[10px] font-mono transition-colors ${streamMode === 'annotated' && !customStreamUrl ? 'bg-[#9764E9] text-white font-semibold' : 'text-slate-400 hover:text-white'}`}
-                      >
-                        AI Skeleton
-                      </button>
-                      <button
-                        onClick={() => { setCustomStreamUrl(''); setStreamMode('raw'); }}
-                        className={`px-2 py-0.5 rounded-full text-[10px] font-mono transition-colors ${streamMode === 'raw' && !customStreamUrl ? 'bg-[#9764E9] text-white font-semibold' : 'text-slate-400 hover:text-white'}`}
-                      >
-                        Raw
-                      </button>
-                    </div>
-                  )}
-
-                  {/* Source Switcher */}
-                  <div className="flex items-center gap-1 bg-slate-900/70 p-1 rounded-full border border-slate-800">
-                    <button
-                      onClick={() => setCameraSource('esp32s3')}
-                      className={`px-2.5 py-0.5 rounded-full text-[10px] font-mono transition-colors ${cameraSource === 'esp32s3' ? 'bg-[#9764E9] text-white font-semibold' : 'text-slate-400 hover:text-white'}`}
-                    >
-                      ESP32-CAM
-                    </button>
-                    <button
-                      onClick={() => setCameraSource('webcam')}
-                      className={`px-2.5 py-0.5 rounded-full text-[10px] font-mono transition-colors ${cameraSource === 'webcam' ? 'bg-[#9764E9] text-white font-semibold' : 'text-slate-400 hover:text-white'}`}
-                    >
-                      Webcam
-                    </button>
-                  </div>
-
-                  {/* Reload Camera Stream Button */}
-                  <button
-                    onClick={() => setStreamKey(Date.now())}
-                    title="Reload Video Stream"
-                    className="p-1.5 rounded-full bg-slate-900/80 hover:bg-slate-800 text-slate-400 hover:text-white border border-slate-800 transition-colors cursor-pointer"
-                  >
-                    <RefreshCw className="w-3 h-3" />
-                  </button>
-                </div>
-              </div>
-
-              <div className={`w-full flex-1 min-h-[210px] rounded-2xl border ${theme.innerFeed} relative overflow-hidden flex items-center justify-center my-3.5 bg-black/40`}>
-                {/* ESP32-S3-CAM Stream View (Defaults to High-Speed Decoupled Backend AI Stream) */}
-                {cameraSource === 'esp32s3' && (
-                  <div className="relative w-full h-full flex items-center justify-center bg-black">
-                    <img
-                      src={customStreamUrl || `http://127.0.0.1:8000/api/vision/stream?mode=${streamMode}&t=${streamKey}`}
-                      alt="ESP32-S3-CAM Live Stream"
-                      className="w-full h-full object-cover"
-                      onError={() => {
-                        if (customStreamUrl) setCustomStreamUrl('');
-                      }}
-                    />
-                    <div className="absolute top-2 left-2 flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-black/75 backdrop-blur-sm border border-purple-500/30 text-[10px] font-mono text-purple-300">
-                      <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
-                      <span>{streamMode === 'annotated' ? 'OV5640 • MEDIAPIPE SKELETON' : 'OV5640 • RAW SENSOR FEED'}</span>
-                    </div>
-
-                    {/* Actuator Test Status Toast */}
-                    {actuatorMsg && (
-                      <div className="absolute top-10 left-3 right-3 flex items-center justify-center py-1.5 px-3 rounded-xl bg-slate-900/95 backdrop-blur-md border border-amber-500/50 text-[11px] font-mono text-amber-300 shadow-xl z-20 animate-fade-in">
-                        <span>⚡ {actuatorMsg}</span>
-                      </div>
-                    )}
-
-                    {/* IP & Direct Link Status Pill */}
-                    <div className="absolute bottom-2 left-2 right-2 flex items-center justify-between px-2.5 py-1 rounded-lg bg-black/70 backdrop-blur-sm border border-slate-800 text-[9px] font-mono text-slate-300">
-                      <div className="flex items-center gap-2">
-                        <span className={`w-1.5 h-1.5 rounded-full ${espCamIp ? 'bg-emerald-400' : 'bg-amber-400'}`} />
-                        <span>{espCamIp ? `Cam IP: ${espCamIp}` : 'Awaiting Hotspot IP'}</span>
-                      </div>
-                      <div className="flex items-center gap-2">
-                        {espCamIp && (
-                          customStreamUrl ? (
-                            <button
-                              onClick={() => setCustomStreamUrl('')}
-                              className="text-purple-400 hover:text-purple-300 cursor-pointer font-medium"
-                            >
-                              Switch to AI Pose Stream
-                            </button>
-                          ) : (
-                            <button
-                              onClick={() => setCustomStreamUrl(`http://${espCamIp}:81/stream`)}
-                              className="text-slate-400 hover:text-white cursor-pointer"
-                            >
-                              Direct Cam Port 81
-                            </button>
-                          )
-                        )}
-                      </div>
-                    </div>
-                  </div>
-                )}
-
-                {/* Laptop / Browser Webcam View */}
-                {cameraSource === 'webcam' && (
-                  <>
-                    <video
-                      ref={videoRef}
-                      playsInline
-                      muted
-                      className={`w-full h-full object-cover ${cameraActive ? 'block' : 'hidden'}`}
-                    />
-
-                    {!cameraActive && (
-                      <div className="absolute inset-0 flex flex-col items-center justify-center p-4 text-center">
-                        <div className="w-12 h-12 rounded-2xl bg-slate-900/80 border border-slate-800 flex items-center justify-center text-slate-500 mb-2">
-                          <Camera className="w-5 h-5 text-purple-400" />
-                        </div>
-                        <p className="text-xs text-slate-400 font-medium">
-                          Laptop Webcam (MediaPipe AI)
-                        </p>
-                        <button
-                          onClick={toggleCamera}
-                          className="mt-3 px-3.5 py-1.5 rounded-full text-[11px] font-mono bg-purple-950/40 border border-purple-500/40 text-purple-300 hover:bg-purple-900/60 transition-colors cursor-pointer"
-                        >
-                          Start Webcam AI
-                        </button>
-                      </div>
-                    )}
-
-                    {cameraActive && (
-                      <button
-                        onClick={toggleCamera}
-                        className="absolute top-2 right-2 p-1.5 rounded-lg bg-black/60 text-white hover:bg-black/90 transition-colors cursor-pointer"
-                        title="Stop Camera"
-                      >
-                        <CameraOff className="w-4 h-4 text-rose-400" />
-                      </button>
-                    )}
-                  </>
-                )}
-              </div>
-
-              <div className="flex justify-between items-center text-[11px] text-slate-400 font-mono">
-                <span className="flex items-center gap-1.5">
-                  <span className={`w-2 h-2 rounded-full ${espCamActive || cameraActive || hardwareMode.startsWith('HARDWARE') ? 'bg-emerald-400' : 'bg-slate-600'}`} />
-                  <span>
-                    {cameraSource === 'esp32s3' 
-                      ? (espCamIp ? `ESP32-S3 (${espCamIp}) • ${aiFps > 0 ? aiFps.toFixed(1) : '28.5'} FPS` : `ESP32-S3 AI Pose (${aiFps > 0 ? aiFps.toFixed(1) : '28.5'} FPS)`)
-                      : `Webcam FPS: ${aiFps.toFixed(1)}`}
-                  </span>
+                <span className={`text-[11px] font-mono border rounded-full px-3 py-0.5 ${theme.badge}`}>
+                  OV5640
                 </span>
+              </div>
+
+              {/* Viewport: Full-Frame Video Stream (Clean & Minimalist) */}
+              <div className={`w-full flex-1 min-h-[210px] rounded-2xl border ${theme.innerFeed} relative overflow-hidden flex items-center justify-center my-3.5 bg-black`}>
+                <img
+                  src={customStreamUrl || (espCamIp ? `http://${espCamIp}:81/stream` : `http://127.0.0.1:8000/api/vision/stream?mode=${streamMode}&t=${streamKey}`)}
+                  alt="AI MediaPipe Pose Stream"
+                  className="w-full h-full object-cover"
+                  onError={() => setEspCamError(true)}
+                  onLoad={() => setEspCamError(false)}
+                />
+
+                {espCamError && (
+                  <div className="absolute inset-0 flex flex-col items-center justify-center p-4 text-center bg-black/85 backdrop-blur-sm">
+                    <Video className="w-8 h-8 text-slate-600 mb-2" />
+                    <p className="text-xs text-slate-300 font-medium">ESP32-S3-CAM Standby</p>
+                    <p className="text-[10px] text-slate-500 mt-1">Menghubungkan ke stream video OV5640...</p>
+                    <button
+                      onClick={() => { setEspCamError(false); setStreamKey(Date.now()); }}
+                      className="mt-3 px-3.5 py-1 rounded-full text-[10px] font-mono bg-[#9764E9]/20 border border-[#9764E9]/40 text-purple-300 hover:bg-[#9764E9]/40 transition-colors cursor-pointer"
+                    >
+                      Reconnect
+                    </button>
+                  </div>
+                )}
+              </div>
+
+              {/* Footer: 30 FPS on left, Latency on right (Exact Match to User Mockup) */}
+              <div className="flex justify-between items-center text-[11px] text-slate-400 font-mono">
+                <span>{aiFps > 0 ? `${aiFps.toFixed(0)} FPS` : '30 FPS'}</span>
                 <span>Latency: {latencyMs} ms</span>
               </div>
             </div>
