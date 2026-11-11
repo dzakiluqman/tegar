@@ -424,7 +424,7 @@ export default function TelemetryDashboard({ onNavigateTab }) {
     try {
       setWebcamError(null);
       if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
-        throw new Error('Browser tidak mendukung akses kamera langsung (getUserMedia).');
+        throw new Error('Your browser does not support direct camera access (getUserMedia).');
       }
       const stream = await navigator.mediaDevices.getUserMedia({
         video: { width: { ideal: 640 }, height: { ideal: 480 }, frameRate: { ideal: 30 } },
@@ -438,7 +438,7 @@ export default function TelemetryDashboard({ onNavigateTab }) {
       setWebcamActive(true);
     } catch (err) {
       console.warn('Webcam start error:', err);
-      setWebcamError(err.message || 'Izin kamera ditolak atau kamera tidak ditemukan.');
+      setWebcamError(err.message || 'Camera permission denied or camera device not found.');
       setWebcamActive(false);
     }
   }, []);
@@ -1301,7 +1301,7 @@ export default function TelemetryDashboard({ onNavigateTab }) {
                   </div>
                   <p className={`text-xs ${theme.muted} mt-1`}>
                     {distance >= 400.0 || distance === 999.0
-                      ? 'Out of close range / Bebas Halangan'
+                      ? 'Out of close range / Path clear'
                       : 'Distance from head to screen'}
                   </p>
                 </div>
@@ -1407,22 +1407,22 @@ export default function TelemetryDashboard({ onNavigateTab }) {
                     {!webcamActive && (
                       <div className="absolute inset-0 flex flex-col items-center justify-center p-4 text-center bg-black/90 select-none">
                         <Camera className="w-8 h-8 text-slate-500 mb-2" />
-                        <p className="text-xs text-slate-200 font-medium">Kamera PnP Standby</p>
+                        <p className="text-xs text-slate-200 font-medium">PnP Camera Standby</p>
                         <p className="text-[10px] text-slate-400 mt-1 max-w-[220px]">
-                          {webcamError || 'Nyalakan kamera untuk streaming AI MediaPipe tanpa perlu mobile hotspot.'}
+                          {webcamError || 'Start camera for real-time AI MediaPipe posture analysis without needing a mobile hotspot.'}
                         </p>
                         <button
                           onClick={startWebcam}
                           className="mt-3.5 px-4 py-1.5 rounded-full text-xs font-medium bg-gradient-to-r from-[#28293F] to-[#9764E9] text-white border border-purple-400/40 shadow-lg shadow-[#9764E9]/30 hover:opacity-95 transition-all cursor-pointer flex items-center gap-1.5"
                         >
                           <Camera className="w-3.5 h-3.5" />
-                          <span>Nyalakan Kamera</span>
+                          <span>Start Camera</span>
                         </button>
                         <button
                           onClick={() => setCameraSource('stream')}
                           className="mt-2.5 text-[10px] text-slate-500 hover:text-slate-300 transition-colors underline cursor-pointer"
                         >
-                          Gunakan ESP32-S3 Stream (IP)
+                          Switch to ESP32-S3 Stream (IP)
                         </button>
                       </div>
                     )}
@@ -1431,7 +1431,7 @@ export default function TelemetryDashboard({ onNavigateTab }) {
                       <div className="absolute top-2.5 right-2.5 flex items-center gap-1.5">
                         <button
                           onClick={stopWebcam}
-                          title="Matikan Kamera"
+                          title="Stop Camera"
                           className="px-2.5 py-1 rounded-lg text-[10px] font-mono bg-black/60 backdrop-blur-md border border-slate-700/80 text-slate-300 hover:text-rose-400 hover:border-rose-500/40 transition-colors cursor-pointer"
                         >
                           Stop
@@ -1454,7 +1454,7 @@ export default function TelemetryDashboard({ onNavigateTab }) {
                         <Video className="w-8 h-8 text-slate-600 mb-2" />
                         <p className="text-xs text-slate-300 font-medium">ESP32-S3-CAM Standby</p>
                         <p className="text-[10px] text-slate-500 mt-1 max-w-[230px]">
-                          Stream HTTP lokal diblokir di HTTPS Vercel, atau ESP32 belum terhubung.
+                          Local HTTP stream is blocked on HTTPS Vercel, or ESP32 node is offline.
                         </p>
                         <div className="flex items-center gap-2 mt-3">
                           <button
@@ -1467,7 +1467,7 @@ export default function TelemetryDashboard({ onNavigateTab }) {
                             onClick={() => { setCameraSource('webcam'); startWebcam(); }}
                             className="px-3 py-1 rounded-full text-[10px] font-mono bg-gradient-to-r from-[#28293F] to-[#9764E9] text-white border border-purple-400/40 transition-colors cursor-pointer"
                           >
-                            Gunakan Webcam PnP
+                            Use PnP Webcam
                           </button>
                         </div>
                       </div>

@@ -638,9 +638,9 @@ export async function fetchTelemetryAggregations(userId, timeFilter = 'today') {
 
     // 3. Compute Real Metrics
     const totalCount = logs.length;
-    const amanCount = logs.filter((l) => l.postur_status === 'AMAN').length;
-    const waspadaCount = logs.filter((l) => l.postur_status === 'WASPADA').length;
-    const bahayaCount = logs.filter((l) => l.postur_status === 'BAHAYA').length;
+    const amanCount = logs.filter((l) => l.postur_status === 'AMAN' || l.postur_status === 'SAFE').length;
+    const waspadaCount = logs.filter((l) => l.postur_status === 'WASPADA' || l.postur_status === 'WARNING').length;
+    const bahayaCount = logs.filter((l) => l.postur_status === 'BAHAYA' || l.postur_status === 'DANGER').length;
 
     const complianceRate = totalCount > 0 ? (amanCount / totalCount) * 100 : 100;
     const avgPitch = logs.reduce((sum, l) => sum + Number(l.pitch || 0), 0) / totalCount;
@@ -660,9 +660,9 @@ export async function fetchTelemetryAggregations(userId, timeFilter = 'today') {
         hourlyBuckets[hStr].count++;
         hourlyBuckets[hStr].pitches.push(Number(log.pitch));
         hourlyBuckets[hStr].distances.push(Number(log.distance));
-        if (log.postur_status === 'AMAN') hourlyBuckets[hStr].safe++;
-        else if (log.postur_status === 'WASPADA') hourlyBuckets[hStr].warning++;
-        else if (log.postur_status === 'BAHAYA') hourlyBuckets[hStr].danger++;
+        if (log.postur_status === 'AMAN' || log.postur_status === 'SAFE') hourlyBuckets[hStr].safe++;
+        else if (log.postur_status === 'WASPADA' || log.postur_status === 'WARNING') hourlyBuckets[hStr].warning++;
+        else if (log.postur_status === 'BAHAYA' || log.postur_status === 'DANGER') hourlyBuckets[hStr].danger++;
       }
     });
 

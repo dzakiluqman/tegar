@@ -41,7 +41,10 @@ export function parseSerialPayload(line) {
         if (!isNaN(parsedPitch)) pitch = parsedPitch;
       }
 
-      const status = (data.status || 'AMAN').toUpperCase();
+      let status = (data.status || 'SAFE').toUpperCase();
+      if (status === 'AMAN') status = 'SAFE';
+      else if (status === 'BAHAYA') status = 'DANGER';
+      else if (status === 'WASPADA') status = 'WARNING';
       const aiFps = data.ai_fps !== undefined ? parseFloat(data.ai_fps) : 30.0;
       const socTemp = data.soc_temp !== undefined ? parseFloat(data.soc_temp) : null;
 
@@ -72,7 +75,10 @@ export function parseSerialPayload(line) {
 
   const distVal = distMatch ? parseFloat(distMatch[1]) : null;
   const pitchVal = pitchMatch ? parseFloat(pitchMatch[1]) : null;
-  const statusVal = statusMatch ? statusMatch[1].toUpperCase() : 'AMAN';
+  let statusVal = statusMatch ? statusMatch[1].toUpperCase() : 'SAFE';
+  if (statusVal === 'AMAN') statusVal = 'SAFE';
+  else if (statusVal === 'BAHAYA') statusVal = 'DANGER';
+  else if (statusVal === 'WASPADA') statusVal = 'WARNING';
   const fpsVal = fpsMatch ? parseFloat(fpsMatch[1]) : 30.0;
 
   if (distVal !== null || pitchVal !== null) {

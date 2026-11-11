@@ -37,8 +37,8 @@ function calculateInstantaneousStrain(pitch, dist, status) {
   const distStrain = Math.max(0.0, 45.0 - d) * 1.2;
 
   let statusPenalty = 0.0;
-  if (status === 'BAHAYA') statusPenalty = 25.0;
-  else if (status === 'WASPADA') statusPenalty = 10.0;
+  if (status === 'BAHAYA' || status === 'DANGER') statusPenalty = 25.0;
+  else if (status === 'WASPADA' || status === 'WARNING') statusPenalty = 10.0;
 
   return pitchStrain + distStrain + statusPenalty;
 }
@@ -91,8 +91,8 @@ export function computeHourlyFatigueForecast(telemetryLogs = []) {
         bucket.pitches.push(p);
         bucket.distances.push(d);
 
-        if (st === 'BAHAYA') bucket.dangerCount++;
-        else if (st === 'WASPADA') bucket.warningCount++;
+        if (st === 'BAHAYA' || st === 'DANGER') bucket.dangerCount++;
+        else if (st === 'WASPADA' || st === 'WARNING') bucket.warningCount++;
         else bucket.safeCount++;
 
         const strain = calculateInstantaneousStrain(p, d, st);
@@ -195,7 +195,7 @@ export function computeHourlyFatigueForecast(telemetryLogs = []) {
       category: 'Break Reminder',
       badgeClass: 'bg-amber-500/20 text-amber-300 border-amber-500/30',
       title: `Preemptive Micro-Break (${peakHour} WIB)`,
-      description: `Model EWMA memprediksi akumulasi kelelahan postur mencapai puncak sekitar ${peakHour} WIB (Tingkat Risiko: ${maxRisk}%). Peregangan 3 menit sebelum jam tersebut terbukti mencegah deformasi otot leher.`,
+      description: `The EWMA model predicts cumulative postural strain peaks around ${peakHour} WIB (Risk Level: ${maxRisk}%). Taking a 3-minute stretch prior to this window helps prevent cervical muscle strain.`,
       actionLabel: 'Schedule Break',
     });
 
@@ -206,7 +206,7 @@ export function computeHourlyFatigueForecast(telemetryLogs = []) {
         category: 'Posture Coaching',
         badgeClass: 'bg-rose-500/20 text-rose-300 border-rose-500/30',
         title: 'Elevate Screen Advisory',
-        description: `Rata-rata sudut kemiringan leher mencapai ${avgPitch}° (melebihi batas ergonomis 10°). Naikkan monitor sekitar ~3-5 cm agar pandangan mata tetap sejajar secara natural.`,
+        description: `Average neck flexion reached ${avgPitch}° (exceeding the 10° ergonomic threshold). Raise your monitor by ~3-5 cm to restore neutral eye-level alignment.`,
         actionLabel: 'Calibrate',
       });
     } else {
@@ -215,14 +215,14 @@ export function computeHourlyFatigueForecast(telemetryLogs = []) {
         category: 'Posture Coaching',
         badgeClass: 'bg-[#9764E9]/20 text-purple-300 border-[#9764E9]/30',
         title: 'Neutral Spine Alignment',
-        description: `Sudut inklinasi leher terjaga di ${avgPitch}°, berada di zona aman ergonomis (0°–10°). Pertahankan sandaran punggung yang tegak dan rileks.`,
+        description: `Neck inclination maintained at ${avgPitch}°, safely within the neutral ergonomic zone (0°–10°). Maintain relaxed upright back support.`,
         actionLabel: 'Noted',
       });
     }
 
     // C. Compliance Rate Summary
     const totalLogs = telemetryLogs.length;
-    const safeLogs = telemetryLogs.filter((l) => l.postur_status === 'AMAN').length;
+    const safeLogs = telemetryLogs.filter((l) => l.postur_status === 'AMAN' || l.postur_status === 'SAFE').length;
     const compRate = totalLogs > 0 ? Number(((safeLogs / totalLogs) * 100).toFixed(1)) : 100.0;
 
     insights.push({
@@ -230,7 +230,7 @@ export function computeHourlyFatigueForecast(telemetryLogs = []) {
       category: 'Telemetry Summary',
       badgeClass: 'bg-emerald-500/20 text-emerald-300 border-emerald-500/30',
       title: `Ergonomic Compliance: ${compRate}%`,
-      description: `Dari total ${totalLogs} sampel telemetri teragregasi, rata-rata jarak mata ke layar adalah ${avgDist} cm dengan ${totalBahaya} peringatan postur berisiko.`,
+      description: `Across ${totalLogs} aggregated telemetry samples, average screen distance is ${avgDist} cm with ${totalBahaya} posture hazard alerts.`,
       actionLabel: 'Audit Logs',
     });
   } else {
@@ -239,7 +239,7 @@ export function computeHourlyFatigueForecast(telemetryLogs = []) {
       category: 'System Ready',
       badgeClass: 'bg-[#9764E9]/20 text-purple-300 border-[#9764E9]/30',
       title: 'Active Telemetry Monitoring',
-      description: 'Perangkat TEGAR IoT siap merekam. Data telemetri real-time akan secara otomatis melatih model prediksi kelelahan harian Anda.',
+      description: 'TEGAR IoT system is ready. Real-time telemetry data will automatically calibrate your daily postural fatigue model.',
       actionLabel: 'Start Session',
     });
   }

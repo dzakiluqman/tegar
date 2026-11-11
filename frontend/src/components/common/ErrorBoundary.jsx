@@ -34,10 +34,10 @@ export default class ErrorBoundary extends React.Component {
             </div>
 
             <h2 className="text-xl font-bold tracking-tight text-white mb-2">
-              Terjadi Kendala pada Halaman
+              Page Rendering Error
             </h2>
             <p className="text-xs text-slate-400 leading-relaxed mb-6">
-              Sistem mendeteksi galat saat merender visualisasi telemetri. Data sensor dan akun Anda tetap aman.
+              The system encountered an error while rendering telemetry visualizations. Your sensor data and account session remain safe.
             </p>
 
             {this.state.error && (
@@ -54,7 +54,7 @@ export default class ErrorBoundary extends React.Component {
                 className="w-full sm:flex-1 py-2.5 px-4 rounded-xl bg-gradient-to-r from-[#28293F] to-[#9764E9] text-white text-xs font-semibold shadow-md shadow-[#9764E9]/30 hover:opacity-95 transition-all flex items-center justify-center gap-2 cursor-pointer"
               >
                 <RefreshCw className="w-3.5 h-3.5" />
-                <span>Muat Ulang</span>
+                <span>Reload Page</span>
               </button>
               <button
                 onClick={this.handleGoDashboard}
