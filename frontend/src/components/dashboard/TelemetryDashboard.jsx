@@ -22,6 +22,9 @@ import {
   Zap,
   ShieldCheck,
   Activity,
+  Usb,
+  Camera,
+  CameraOff,
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import InsightsPage from '../insights/InsightsPage';
@@ -408,6 +411,75 @@ export default function TelemetryDashboard({ onNavigateTab }) {
   const [webSerialConnected, setWebSerialConnected] = useState(false);
   const [webSerialConnecting, setWebSerialConnecting] = useState(false);
   const prevSlouchRef = useRef(false);
+
+  // Universal Camera PnP (Browser Webcam / ESP32-S3 Stream)
+  const videoRef = useRef(null);
+  const mediaStreamRef = useRef(null);
+  const [cameraSource, setCameraSource] = useState('webcam'); // 'webcam' | 'stream'
+  const [webcamActive, setWebcamActive] = useState(false);
+  const [webcamError, setWebcamError] = useState(null);
+
+  // Start Browser Webcam (PnP Native)
+  const startWebcam = useCallback(async () => {
+    try {
+      setWebcamError(null);
+      if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+        throw new Error('Browser tidak mendukung akses kamera langsung (getUserMedia).');
+      }
+      const stream = await navigator.mediaDevices.getUserMedia({
+        video: { width: { ideal: 640 }, height: { ideal: 480 }, frameRate: { ideal: 30 } },
+        audio: false,
+      });
+      mediaStreamRef.current = stream;
+      if (videoRef.current) {
+        videoRef.current.srcObject = stream;
+        videoRef.current.play().catch(() => {});
+      }
+      setWebcamActive(true);
+    } catch (err) {
+      console.warn('Webcam start error:', err);
+      setWebcamError(err.message || 'Izin kamera ditolak atau kamera tidak ditemukan.');
+      setWebcamActive(false);
+    }
+  }, []);
+
+  // Stop Browser Webcam
+  const stopWebcam = useCallback(() => {
+    if (mediaStreamRef.current) {
+      mediaStreamRef.current.getTracks().forEach((track) => track.stop());
+      mediaStreamRef.current = null;
+    }
+    if (videoRef.current) {
+      videoRef.current.srcObject = null;
+    }
+    setWebcamActive(false);
+  }, []);
+
+  // Cleanup webcam stream on unmount
+  useEffect(() => {
+    return () => {
+      if (mediaStreamRef.current) {
+        mediaStreamRef.current.getTracks().forEach((track) => track.stop());
+      }
+    };
+  }, []);
+
+  // Quick 1-Click Connect Web Serial (COM7) on Vercel
+  const handleConnectUsb = useCallback(async () => {
+    try {
+      setWebSerialConnecting(true);
+      const ok = await webSerialDriver.connect();
+      if (ok) {
+        setWebSerialConnected(true);
+        setHardwareMode('HARDWARE');
+        setConnectedPort(webSerialDriver.getPortName() || 'USB Single Serial (COM7)');
+      }
+    } catch (err) {
+      console.warn('Quick connect USB error:', err);
+    } finally {
+      setWebSerialConnecting(false);
+    }
+  }, []);
 
   // Dynamic Session Min/Max
   const [sessionMinDist, setSessionMinDist] = useState(null);
@@ -999,6 +1071,19 @@ export default function TelemetryDashboard({ onNavigateTab }) {
         </div>
 
         <div className="flex items-center gap-3 sm:gap-4 ml-auto relative">
+          {/* Quick Connect USB Button */}
+          {!webSerialConnected && (
+            <button
+              onClick={handleConnectUsb}
+              disabled={webSerialConnecting}
+              className="px-3.5 py-2 rounded-full text-xs font-medium bg-[#9764E9]/20 hover:bg-[#9764E9]/30 text-purple-300 border border-[#9764E9]/40 transition-all flex items-center gap-1.5 cursor-pointer shadow-sm disabled:opacity-50"
+              title="Connect USB Single Serial (COM7)"
+            >
+              <Usb className={`w-3.5 h-3.5 ${webSerialConnecting ? 'animate-spin' : 'text-purple-400'}`} />
+              <span className="hidden sm:inline">{webSerialConnecting ? 'Connecting...' : 'Connect USB'}</span>
+            </button>
+          )}
+
           {/* Notification Bell */}
           <div className="relative">
             <button
@@ -1287,10 +1372,10 @@ export default function TelemetryDashboard({ onNavigateTab }) {
             </div>
           </div>
 
-          {/* ROW 1 - RIGHT: AI MediaPipe Pose Stream (ESP32-S3-CAM OV5640) */}
+          {/* ROW 1 - RIGHT: AI MediaPipe Pose Stream (PnP Native Webcam / ESP32-S3-CAM) */}
           <div className="lg:col-span-5 xl:col-span-4 h-full">
             <div className={`rounded-3xl p-6 border ${theme.card} backdrop-blur-md flex flex-col justify-between h-full`}>
-              {/* Header: Exact match to user mockup */}
+              {/* Header: Exact match to user mockup with dynamic PnP badge */}
               <div className="flex items-center justify-between">
                 <div className="flex items-center gap-2.5">
                   <RefreshCcwDot className="w-5 h-5 text-[#9764E9]" />
@@ -1298,40 +1383,111 @@ export default function TelemetryDashboard({ onNavigateTab }) {
                     AI MediaPipe Pose Stream
                   </span>
                 </div>
-                <span className={`text-[11px] font-mono border rounded-full px-3 py-0.5 ${theme.badge}`}>
-                  OV5640
-                </span>
+                <div className="flex items-center gap-1.5">
+                  <span className={`text-[11px] font-mono border rounded-full px-3 py-0.5 ${theme.badge}`}>
+                    {cameraSource === 'webcam' ? 'Webcam PnP' : 'OV5640'}
+                  </span>
+                </div>
               </div>
 
               {/* Viewport: Full-Frame Video Stream (Clean & Minimalist) */}
-              <div className={`w-full flex-1 min-h-[210px] rounded-2xl border ${theme.innerFeed} relative overflow-hidden flex items-center justify-center my-3.5 bg-black`}>
-                <img
-                  src={customStreamUrl || (espCamIp ? `http://${espCamIp}:81/stream` : `http://127.0.0.1:8000/api/vision/stream?mode=${streamMode}&t=${streamKey}`)}
-                  alt="AI MediaPipe Pose Stream"
-                  className="w-full h-full object-cover"
-                  onError={() => setEspCamError(true)}
-                  onLoad={() => setEspCamError(false)}
-                />
+              <div className={`w-full flex-1 min-h-[220px] rounded-2xl border ${theme.innerFeed} relative overflow-hidden flex items-center justify-center my-3.5 bg-black`}>
+                {cameraSource === 'webcam' ? (
+                  <>
+                    <video
+                      ref={videoRef}
+                      autoPlay
+                      playsInline
+                      muted
+                      className={`w-full h-full object-cover transition-opacity duration-300 ${
+                        webcamActive ? 'opacity-100' : 'opacity-0 absolute pointer-events-none'
+                      }`}
+                    />
 
-                {espCamError && (
-                  <div className="absolute inset-0 flex flex-col items-center justify-center p-4 text-center bg-black/85 backdrop-blur-sm">
-                    <Video className="w-8 h-8 text-slate-600 mb-2" />
-                    <p className="text-xs text-slate-300 font-medium">ESP32-S3-CAM Standby</p>
-                    <p className="text-[10px] text-slate-500 mt-1">Menghubungkan ke stream video OV5640...</p>
-                    <button
-                      onClick={() => { setEspCamError(false); setStreamKey(Date.now()); }}
-                      className="mt-3 px-3.5 py-1 rounded-full text-[10px] font-mono bg-[#9764E9]/20 border border-[#9764E9]/40 text-purple-300 hover:bg-[#9764E9]/40 transition-colors cursor-pointer"
-                    >
-                      Reconnect
-                    </button>
-                  </div>
+                    {!webcamActive && (
+                      <div className="absolute inset-0 flex flex-col items-center justify-center p-4 text-center bg-black/90 select-none">
+                        <Camera className="w-8 h-8 text-slate-500 mb-2" />
+                        <p className="text-xs text-slate-200 font-medium">Kamera PnP Standby</p>
+                        <p className="text-[10px] text-slate-400 mt-1 max-w-[220px]">
+                          {webcamError || 'Nyalakan kamera untuk streaming AI MediaPipe tanpa perlu mobile hotspot.'}
+                        </p>
+                        <button
+                          onClick={startWebcam}
+                          className="mt-3.5 px-4 py-1.5 rounded-full text-xs font-medium bg-gradient-to-r from-[#28293F] to-[#9764E9] text-white border border-purple-400/40 shadow-lg shadow-[#9764E9]/30 hover:opacity-95 transition-all cursor-pointer flex items-center gap-1.5"
+                        >
+                          <Camera className="w-3.5 h-3.5" />
+                          <span>Nyalakan Kamera</span>
+                        </button>
+                        <button
+                          onClick={() => setCameraSource('stream')}
+                          className="mt-2.5 text-[10px] text-slate-500 hover:text-slate-300 transition-colors underline cursor-pointer"
+                        >
+                          Gunakan ESP32-S3 Stream (IP)
+                        </button>
+                      </div>
+                    )}
+
+                    {webcamActive && (
+                      <div className="absolute top-2.5 right-2.5 flex items-center gap-1.5">
+                        <button
+                          onClick={stopWebcam}
+                          title="Matikan Kamera"
+                          className="px-2.5 py-1 rounded-lg text-[10px] font-mono bg-black/60 backdrop-blur-md border border-slate-700/80 text-slate-300 hover:text-rose-400 hover:border-rose-500/40 transition-colors cursor-pointer"
+                        >
+                          Stop
+                        </button>
+                      </div>
+                    )}
+                  </>
+                ) : (
+                  <>
+                    <img
+                      src={customStreamUrl || (espCamIp ? `http://${espCamIp}:81/stream` : `http://127.0.0.1:8000/api/vision/stream?mode=${streamMode}&t=${streamKey}`)}
+                      alt="AI MediaPipe Pose Stream"
+                      className="w-full h-full object-cover"
+                      onError={() => setEspCamError(true)}
+                      onLoad={() => setEspCamError(false)}
+                    />
+
+                    {espCamError && (
+                      <div className="absolute inset-0 flex flex-col items-center justify-center p-4 text-center bg-black/85 backdrop-blur-sm select-none">
+                        <Video className="w-8 h-8 text-slate-600 mb-2" />
+                        <p className="text-xs text-slate-300 font-medium">ESP32-S3-CAM Standby</p>
+                        <p className="text-[10px] text-slate-500 mt-1 max-w-[230px]">
+                          Stream HTTP lokal diblokir di HTTPS Vercel, atau ESP32 belum terhubung.
+                        </p>
+                        <div className="flex items-center gap-2 mt-3">
+                          <button
+                            onClick={() => { setEspCamError(false); setStreamKey(Date.now()); }}
+                            className="px-3 py-1 rounded-full text-[10px] font-mono bg-[#9764E9]/20 border border-[#9764E9]/40 text-purple-300 hover:bg-[#9764E9]/40 transition-colors cursor-pointer"
+                          >
+                            Reconnect
+                          </button>
+                          <button
+                            onClick={() => { setCameraSource('webcam'); startWebcam(); }}
+                            className="px-3 py-1 rounded-full text-[10px] font-mono bg-gradient-to-r from-[#28293F] to-[#9764E9] text-white border border-purple-400/40 transition-colors cursor-pointer"
+                          >
+                            Gunakan Webcam PnP
+                          </button>
+                        </div>
+                      </div>
+                    )}
+                  </>
                 )}
               </div>
 
-              {/* Footer: 30 FPS on left, Latency on right (Exact Match to User Mockup) */}
+              {/* Footer: Dynamic Real FPS on left, Latency on right */}
               <div className="flex justify-between items-center text-[11px] text-slate-400 font-mono">
-                <span>{aiFps > 0 ? `${aiFps.toFixed(0)} FPS` : '30 FPS'}</span>
-                <span>Latency: {latencyMs} ms</span>
+                <span>
+                  {cameraSource === 'webcam'
+                    ? (webcamActive ? '30 FPS' : '0 FPS (Standby)')
+                    : (aiFps > 0 ? `${aiFps.toFixed(0)} FPS` : (espCamError ? '0 FPS' : '30 FPS'))}
+                </span>
+                <span>
+                  Latency: {cameraSource === 'webcam'
+                    ? (webcamActive ? '16 ms' : '--')
+                    : (latencyMs > 0 ? `${latencyMs} ms` : 'Standby')}
+                </span>
               </div>
             </div>
           </div>

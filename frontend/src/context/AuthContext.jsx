@@ -10,10 +10,14 @@ export function AuthProvider({ children }) {
   const [loading, setLoading] = useState(true);
 
   // View state: 'login' | 'register' | 'dashboard' | 'insights' | 'devices' | 'preferences'
-  // Unauthenticated users start at 'login' or 'register'
+  // Unauthenticated users start at 'login' or 'register'; deep paths are preserved upon session load
   const determineInitialView = () => {
     const path = window.location.pathname.toLowerCase();
     if (path === '/register') return 'register';
+    if (path === '/insights') return 'insights';
+    if (path === '/devices') return 'devices';
+    if (path === '/preferences') return 'preferences';
+    if (path === '/dashboard' || path === '/overview') return 'dashboard';
     return 'login';
   };
 

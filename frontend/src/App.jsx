@@ -5,6 +5,7 @@ import TelemetryDashboard from './components/dashboard/TelemetryDashboard';
 import InsightsPage from './components/insights/InsightsPage';
 import DevicesPage from './components/devices/DevicesPage';
 import PreferencesPage from './components/preferences/PreferencesPage';
+import ErrorBoundary from './components/common/ErrorBoundary';
 import { Loader2 } from 'lucide-react';
 
 function AppContent() {
@@ -94,8 +95,10 @@ function AppContent() {
 
 export default function App() {
   return (
-    <AuthProvider>
-      <AppContent />
-    </AuthProvider>
+    <ErrorBoundary>
+      <AuthProvider>
+        <AppContent />
+      </AuthProvider>
+    </ErrorBoundary>
   );
 }

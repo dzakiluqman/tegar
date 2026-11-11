@@ -73,7 +73,16 @@ export default function PeakFatigueCard({
     };
   });
 
-  const activeSlot = dataset[selectedIndex] || dataset[0];
+  const fallbackSlot = {
+    hour: '14.00',
+    status: 'standby',
+    statusLabel: 'Standby',
+    distance: '--',
+    pitch: '--',
+    risk: 0,
+    hasData: false,
+  };
+  const activeSlot = dataset[selectedIndex] || dataset[0] || fallbackSlot;
 
   useEffect(() => {
     if (selectedIndex >= dataset.length) {
@@ -81,7 +90,8 @@ export default function PeakFatigueCard({
     }
   }, [dataset.length, selectedIndex]);
 
-  const hasAnyLogs = (aggregations && aggregations.totalCount > 0) || (aiSummary?.ml_forecast && aiSummary.ml_forecast.total_records > 0);
+  const totalRecords = aggregations?.totalCount || aiSummary?.ml_forecast?.total_records || 0;
+  const hasAnyLogs = totalRecords > 0;
 
   return (
     <div
@@ -103,7 +113,7 @@ export default function PeakFatigueCard({
             </h2>
             <p className="text-xs text-slate-400 font-normal mt-0.5">
               {hasAnyLogs
-                ? `Real Machine Learning analysis based on ${aggregations.totalCount} telemetry records.`
+                ? `Real Machine Learning analysis based on ${totalRecords} telemetry records.`
                 : 'Standby mode: Live IoT hardware telemetry will populate fatigue forecasting.'}
             </p>
           </div>
@@ -205,31 +215,31 @@ export default function PeakFatigueCard({
       {/* Dynamic Telemetry Footer */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 mt-4 pt-1 text-xs text-slate-400">
         <div className="font-medium text-slate-200 flex items-center gap-1.5">
-          <span className="font-semibold text-white">{activeSlot.hour} WIB</span>
+          <span className="font-semibold text-white">{activeSlot?.hour || '--'} WIB</span>
           <span
             className={`font-medium ${
-              activeSlot.status === 'danger'
+              activeSlot?.status === 'danger'
                 ? 'text-rose-400'
-                : activeSlot.status === 'warning'
+                : activeSlot?.status === 'warning'
                 ? 'text-amber-400'
-                : activeSlot.status === 'safe'
+                : activeSlot?.status === 'safe'
                 ? 'text-emerald-400'
                 : 'text-slate-500'
             }`}
           >
-            ({activeSlot.statusLabel})
+            ({activeSlot?.statusLabel || 'Standby'})
           </span>
         </div>
 
         <div className="flex items-center gap-3 sm:gap-4 font-mono text-[11px] sm:text-xs text-slate-400">
           <span>
-            Avg Distance: <span className="text-slate-200 font-medium">{activeSlot.distance} {activeSlot.distance !== '--' ? 'cm' : ''}</span>
+            Avg Distance: <span className="text-slate-200 font-medium">{activeSlot?.distance ?? '--'} {activeSlot?.distance !== '--' && activeSlot?.distance !== null ? 'cm' : ''}</span>
           </span>
           <span>
-            Avg Pitch: <span className="text-slate-200 font-medium">{activeSlot.pitch}{activeSlot.pitch !== '--' ? '°' : ''}</span>
+            Avg Pitch: <span className="text-slate-200 font-medium">{activeSlot?.pitch ?? '--'}{activeSlot?.pitch !== '--' && activeSlot?.pitch !== null ? '°' : ''}</span>
           </span>
           <span>
-            Fatigue Index: <span className="text-slate-200 font-medium">{activeSlot.risk}%</span>
+            Fatigue Index: <span className="text-slate-200 font-medium">{activeSlot?.risk ?? 0}%</span>
           </span>
         </div>
       </div>

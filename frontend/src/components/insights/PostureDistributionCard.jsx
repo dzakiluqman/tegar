@@ -53,7 +53,7 @@ export default function PostureDistributionCard({
     labelWidthClass = 'w-9 sm:w-10';
     const days = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
     rows = days.map((day) => {
-      const upright = hasLogs ? Math.round(aggregations.complianceRate) : 0;
+      const upright = hasLogs ? Math.round(aggregations?.complianceRate ?? 100) : 0;
       const slouch = 100 - upright;
       return { label: day, upright, slouch, hasData: hasLogs };
     });
@@ -65,7 +65,7 @@ export default function PostureDistributionCard({
       'Day 13 - 16', 'Day 17 - 20', 'Day 21 - 24', 'Day 25 - 28'
     ];
     rows = periods.map((p) => {
-      const upright = hasLogs ? Math.round(aggregations.complianceRate) : 0;
+      const upright = hasLogs ? Math.round(aggregations?.complianceRate ?? 100) : 0;
       const slouch = 100 - upright;
       return { label: p, upright, slouch, hasData: hasLogs };
     });

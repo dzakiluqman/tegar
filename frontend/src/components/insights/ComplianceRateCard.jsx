@@ -24,7 +24,7 @@ export default function ComplianceRateCard({
   const dangerCount = aggregations?.bahayaCount || 0;
 
   // Real calculations
-  const rate = total > 0 ? aggregations.complianceRate : 100.0;
+  const rate = total > 0 ? (aggregations?.complianceRate ?? 100.0) : 100.0;
   const safePct = total > 0 ? Number(((safeCount / total) * 100).toFixed(1)) : 100.0;
   const warnPct = total > 0 ? Number(((warnCount / total) * 100).toFixed(1)) : 0.0;
   const dangerPct = total > 0 ? Number(((dangerCount / total) * 100).toFixed(1)) : 0.0;
