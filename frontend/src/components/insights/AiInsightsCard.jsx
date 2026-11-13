@@ -150,6 +150,9 @@ export default function AiInsightsCard({
     });
   }
 
+  // Strict constraint: Exactly at most 3 items to preserve fixed card height & layout
+  const displayItems = items.slice(0, 3);
+
   return (
     <div
       className={`rounded-3xl p-6 border backdrop-blur-md flex flex-col justify-between h-full transition-all duration-300 ${
@@ -168,9 +171,9 @@ export default function AiInsightsCard({
         </div>
       </div>
 
-      {/* List-Structured AI Coach Recommendations */}
+      {/* List-Structured AI Coach Recommendations (Strictly Max 3 Items) */}
       <div className="flex flex-col gap-3 my-auto">
-        {items.map((item) => {
+        {displayItems.map((item) => {
           const isDone = acknowledged[item.id];
           const IconComponent = item.icon;
 

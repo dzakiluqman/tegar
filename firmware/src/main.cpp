@@ -58,7 +58,10 @@ float readPitchAngle() {
     float x = (float)acX;
     float y = (float)acY;
     float z = (float)acZ;
-    return atan2(x, sqrt(y * y + z * z)) * 180.0 / M_PI;
+    // Sagittal forward flexion angle relative to vertical spine Y-axis
+    // Reference: Zulkifli et al. (IEEE 2021)
+    float sagittal = atan2(z, abs(y)) * 180.0 / M_PI;
+    return abs(sagittal);
   }
   return 0.0;
 }

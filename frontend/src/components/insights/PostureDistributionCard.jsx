@@ -1,5 +1,6 @@
 import React from 'react';
 import { BarChart3 } from 'lucide-react';
+import { getWIBHour } from '../../lib/mlPredictor';
 
 export default function PostureDistributionCard({
   timeFilter = 'today',
@@ -19,15 +20,39 @@ export default function PostureDistributionCard({
   if (timeFilter === 'today') {
     axisLabel = 'Time Blocks';
     labelWidthClass = 'w-24 sm:w-28';
-    const intervals = [
-      { label: '08.00 - 10.00', hours: ['08.00', '09.00'] },
-      { label: '10.00 - 12.00', hours: ['10.00', '11.00'] },
-      { label: '12.00 - 14.00', hours: ['12.00', '13.00'] },
-      { label: '14.00 - 16.00', hours: ['14.00', '15.00'] },
-      { label: '16.00 - 18.00', hours: ['16.00', '17.00'] },
-      { label: '18.00 - 20.00', hours: ['18.00', '19.00'] },
-      { label: '20.00 - 22.00', hours: ['20.00'] },
-    ];
+
+    // Check if there are telemetry logs outside standard 08.00 - 22.00 hours, or if current time is outside
+    const loggedHours = [];
+    if (aggregations?.hourlyBuckets) {
+      Object.keys(aggregations.hourlyBuckets).forEach((hStr) => {
+        if (aggregations.hourlyBuckets[hStr]?.count > 0) {
+          loggedHours.push(parseInt(hStr.split('.')[0], 10));
+        }
+      });
+    }
+    const currentWibHour = getWIBHour(new Date());
+    const hasOutsideHours =
+      loggedHours.some((h) => h < 8 || h >= 22) || currentWibHour < 8 || currentWibHour >= 22;
+
+    const intervals = !hasOutsideHours
+      ? [
+          { label: '08.00 - 10.00', hours: ['08.00', '09.00'] },
+          { label: '10.00 - 12.00', hours: ['10.00', '11.00'] },
+          { label: '12.00 - 14.00', hours: ['12.00', '13.00'] },
+          { label: '14.00 - 16.00', hours: ['14.00', '15.00'] },
+          { label: '16.00 - 18.00', hours: ['16.00', '17.00'] },
+          { label: '18.00 - 20.00', hours: ['18.00', '19.00'] },
+          { label: '20.00 - 22.00', hours: ['20.00', '21.00'] },
+        ]
+      : [
+          { label: '00.00 - 04.00', hours: ['00.00', '01.00', '02.00', '03.00'] },
+          { label: '04.00 - 07.00', hours: ['04.00', '05.00', '06.00'] },
+          { label: '07.00 - 10.00', hours: ['07.00', '08.00', '09.00'] },
+          { label: '10.00 - 13.00', hours: ['10.00', '11.00', '12.00'] },
+          { label: '13.00 - 16.00', hours: ['13.00', '14.00', '15.00'] },
+          { label: '16.00 - 19.00', hours: ['16.00', '17.00', '18.00'] },
+          { label: '19.00 - 24.00', hours: ['19.00', '20.00', '21.00', '22.00', '23.00'] },
+        ];
 
     rows = intervals.map((intv) => {
       let intvSafe = 0;
@@ -39,8 +64,8 @@ export default function PostureDistributionCard({
           intvTotal += b.count;
         }
       });
-      const upright = intvTotal > 0 ? Math.round((intvSafe / intvTotal) * 100) : hasLogs ? 100 : 0;
-      const slouch = 100 - upright;
+      const upright = intvTotal > 0 ? Math.round((intvSafe / intvTotal) * 100) : 0;
+      const slouch = intvTotal > 0 ? 100 - upright : 0;
       return {
         label: intv.label,
         upright,
@@ -124,19 +149,19 @@ export default function PostureDistributionCard({
             >
               <div
                 className="bg-gradient-to-r from-[#28293F] to-[#9764E9] h-full transition-all duration-500 ease-out"
-                style={{ width: `${hasLogs ? row.upright : 0}%` }}
+                style={{ width: `${row.hasData ? row.upright : 0}%` }}
                 title={`Upright: ${row.upright}%`}
               />
               <div
                 className="bg-[#2563eb] h-full transition-all duration-500 ease-out"
-                style={{ width: `${hasLogs ? row.slouch : 0}%` }}
+                style={{ width: `${row.hasData ? row.slouch : 0}%` }}
                 title={`Slouch: ${row.slouch}%`}
               />
             </div>
 
             {/* Percentage Display */}
             <span className="w-9 sm:w-10 text-right text-[11px] sm:text-xs text-slate-300 font-medium shrink-0">
-              {hasLogs ? `${row.upright}%` : '--'}
+              {row.hasData ? `${row.upright}%` : '--'}
             </span>
           </div>
         ))}

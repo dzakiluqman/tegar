@@ -7,6 +7,8 @@
  * and produces results identical to the Python backend ml_predictor.py.
  */
 
+export const ALL_HOURS = Array.from({ length: 24 }, (_, i) => `${i < 10 ? '0' : ''}${i}.00`);
+
 export const STANDARD_HOURS = [
   '08.00', '09.00', '10.00', '11.00', '12.00',
   '13.00', '14.00', '15.00', '16.00', '17.00'
@@ -60,7 +62,7 @@ function logisticRisk(fatigueScore, midpoint = 35.0, steepness = 0.08) {
  */
 export function computeHourlyFatigueForecast(telemetryLogs = []) {
   const hourlyBuckets = {};
-  STANDARD_HOURS.forEach((h) => {
+  ALL_HOURS.forEach((h) => {
     hourlyBuckets[h] = {
       pitches: [],
       distances: [],
@@ -72,7 +74,7 @@ export function computeHourlyFatigueForecast(telemetryLogs = []) {
     };
   });
 
-  // 1. Bucket telemetry into standard work hours (WIB)
+  // 1. Bucket telemetry into all 24 hours (WIB)
   if (Array.isArray(telemetryLogs)) {
     telemetryLogs.forEach((log) => {
       const created = log.created_at;
@@ -101,11 +103,20 @@ export function computeHourlyFatigueForecast(telemetryLogs = []) {
     });
   }
 
-  // 2. Exponentially Weighted Moving Average (EWMA) across hours
+  // 2. Exponentially Weighted Moving Average (EWMA) across all 24 hours
   const alpha = 0.65; // Weight given to current hour vs accumulated fatigue
   let accumulatedFatigue = 0.0;
 
-  const dataset = [];
+  const loggedHourNums = ALL_HOURS.filter((h) => hourlyBuckets[h].total > 0).map((h) => parseInt(h.split('.')[0], 10));
+  const hasLogs = loggedHourNums.length > 0;
+  const lastLoggedHour = hasLogs ? Math.max(...loggedHourNums) : -1;
+
+  let lastObservedPitch = 0.0;
+  let lastObservedDist = 50.0;
+  let lastObservedStrain = 0.0;
+
+  const allHoursDataset = [];
+  const hourlyMap = {};
   let maxRisk = 0.0;
   let peakHour = '14.00';
 
@@ -113,8 +124,9 @@ export function computeHourlyFatigueForecast(telemetryLogs = []) {
   let allPitches = [];
   let allDists = [];
 
-  STANDARD_HOURS.forEach((h) => {
+  ALL_HOURS.forEach((h) => {
     const b = hourlyBuckets[h];
+    const hInt = parseInt(h.split('.')[0], 10);
     totalBahaya += b.dangerCount;
     allPitches = allPitches.concat(b.pitches);
     allDists = allDists.concat(b.distances);
@@ -123,6 +135,10 @@ export function computeHourlyFatigueForecast(telemetryLogs = []) {
       const meanPitch = b.pitches.reduce((a, c) => a + c, 0) / b.pitches.length;
       const meanDist = b.distances.reduce((a, c) => a + c, 0) / b.distances.length;
       const meanStrain = b.rawStrains.reduce((a, c) => a + c, 0) / b.rawStrains.length;
+
+      lastObservedPitch = meanPitch;
+      lastObservedDist = meanDist;
+      lastObservedStrain = meanStrain;
 
       // EWMA cumulative fatigue model
       accumulatedFatigue = alpha * meanStrain + (1.0 - alpha) * accumulatedFatigue;
@@ -151,7 +167,7 @@ export function computeHourlyFatigueForecast(telemetryLogs = []) {
         peakHour = h;
       }
 
-      dataset.push({
+      const slotObj = {
         hour: h,
         height,
         status,
@@ -160,13 +176,58 @@ export function computeHourlyFatigueForecast(telemetryLogs = []) {
         pitch: Number(meanPitch.toFixed(1)),
         risk,
         hasData: true,
+        isPrediction: false,
         sampleCount: b.total,
-      });
+      };
+      allHoursDataset.push(slotObj);
+      hourlyMap[h] = slotObj;
+    } else if (hasLogs && hInt > lastLoggedHour && hInt <= lastLoggedHour + 4) {
+      // Progressive EWMA Ergonomic Fatigue Forecasting for upcoming hours
+      const hourOffset = hInt - lastLoggedHour;
+      // Postural drift projection: neck flexion increases by ~1.6° per hour of continuous sitting, screen distance decreases by ~1.2 cm
+      const projectedPitch = Math.min(30.0, Number((lastObservedPitch + hourOffset * 1.6).toFixed(1)));
+      const projectedDist = Math.max(30.0, Number((lastObservedDist - hourOffset * 1.2).toFixed(1)));
+      const projectedInstantStrain = calculateInstantaneousStrain(projectedPitch, projectedDist, 'WASPADA');
+      accumulatedFatigue = alpha * projectedInstantStrain + (1.0 - alpha) * accumulatedFatigue;
+
+      const projectedRisk = Math.min(100, Math.round(logisticRisk(accumulatedFatigue) * 0.85 + (projectedPitch / 30.0) * 15.0));
+
+      let status = 'safe';
+      let statusLabel = 'Predicted Safe';
+      if (projectedRisk >= 60) {
+        status = 'danger';
+        statusLabel = 'Predicted Danger';
+      } else if (projectedRisk >= 35) {
+        status = 'warning';
+        statusLabel = 'Predicted Warning';
+      }
+
+      const height = Math.min(95, Math.max(20, Math.round(projectedRisk * 0.75 + (projectedPitch / 30.0) * 35)));
+
+      if (projectedRisk > maxRisk) {
+        maxRisk = projectedRisk;
+        peakHour = h;
+      }
+
+      const slotObj = {
+        hour: h,
+        height,
+        status,
+        statusLabel,
+        distance: projectedDist,
+        pitch: projectedPitch,
+        risk: projectedRisk,
+        hasData: true,
+        isPrediction: true,
+        sampleCount: 0,
+      };
+      allHoursDataset.push(slotObj);
+      hourlyMap[h] = slotObj;
     } else {
       // Natural decay during breaks/inactivity
       accumulatedFatigue = accumulatedFatigue * 0.5;
 
-      dataset.push({
+      const slotObj = {
         hour: h,
         height: 14,
         status: 'standby',
@@ -175,10 +236,16 @@ export function computeHourlyFatigueForecast(telemetryLogs = []) {
         pitch: '--',
         risk: 0,
         hasData: false,
+        isPrediction: false,
         sampleCount: 0,
-      });
+      };
+      allHoursDataset.push(slotObj);
+      hourlyMap[h] = slotObj;
     }
   });
+
+  // Standard 10-hour subset for default displays
+  const dataset = STANDARD_HOURS.map((h) => hourlyMap[h]);
 
   const avgPitch = allPitches.length > 0 ? Number((allPitches.reduce((a, c) => a + c, 0) / allPitches.length).toFixed(1)) : 0.0;
   const avgDist = allDists.length > 0 ? Number((allDists.reduce((a, c) => a + c, 0) / allDists.length).toFixed(1)) : 50.0;
@@ -254,6 +321,8 @@ export function computeHourlyFatigueForecast(telemetryLogs = []) {
     average_pitch: avgPitch,
     average_distance: avgDist,
     dataset,
+    all_hours_dataset: allHoursDataset,
+    hourly_map: hourlyMap,
     insights,
     timestamp: Date.now(),
   };

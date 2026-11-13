@@ -1,10 +1,70 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import { Clock } from 'lucide-react';
+import { getWIBHour } from '../../lib/mlPredictor';
 
 const STANDARD_HOURS = [
   '08.00', '09.00', '10.00', '11.00', '12.00',
   '13.00', '14.00', '15.00', '16.00', '17.00'
 ];
+
+function getDynamicDisplayHours(aggregations, aiSummary) {
+  // 1. Gather all hours that have real logs
+  const loggedHours = [];
+  if (aggregations?.hourlyBuckets) {
+    Object.keys(aggregations.hourlyBuckets).forEach((hStr) => {
+      if (aggregations.hourlyBuckets[hStr]?.count > 0) {
+        loggedHours.push(parseInt(hStr.split('.')[0], 10));
+      }
+    });
+  }
+  if (aiSummary?.ml_forecast?.all_hours_dataset) {
+    aiSummary.ml_forecast.all_hours_dataset.forEach((item) => {
+      if (item.hasData && !item.isPrediction && item.hour) {
+        const h = parseInt(item.hour.split('.')[0], 10);
+        if (!loggedHours.includes(h)) loggedHours.push(h);
+      }
+    });
+  }
+
+  const currentWibHour = getWIBHour(new Date());
+
+  // If there are no logs at all:
+  if (loggedHours.length === 0) {
+    // Standard work hours 08:00 - 17:00
+    if (currentWibHour >= 8 && currentWibHour <= 17) {
+      return STANDARD_HOURS;
+    }
+    // If evening or night or early morning, center around current time so user sees active hour and upcoming hours
+    let startH = Math.max(0, Math.min(14, currentWibHour - 5));
+    return Array.from({ length: 10 }, (_, i) => {
+      const h = startH + i;
+      return `${h < 10 ? '0' : ''}${h}.00`;
+    });
+  }
+
+  const minLog = Math.min(...loggedHours);
+  const maxLog = Math.max(...loggedHours);
+
+  // If all logs are within 08-17 and current hour is within 08-17, keep standard 08.00 - 17.00
+  if (minLog >= 8 && maxLog <= 17 && currentWibHour >= 8 && currentWibHour <= 17) {
+    return STANDARD_HOURS;
+  }
+
+  // Focus window around the active session / latest activity and current hour
+  const activeFocus = Math.max(currentWibHour, maxLog);
+  let startH = activeFocus - 5;
+  if (startH < 0) startH = 0;
+  if (startH > 14) startH = 14;
+
+  if (minLog < startH && maxLog - minLog < 10) {
+    startH = Math.max(0, minLog);
+  }
+
+  return Array.from({ length: 10 }, (_, i) => {
+    const h = startH + i;
+    return `${h < 10 ? '0' : ''}${h}.00`;
+  });
+}
 
 export default function PeakFatigueCard({
   timeFilter = 'today',
@@ -15,9 +75,12 @@ export default function PeakFatigueCard({
 }) {
   const [selectedIndex, setSelectedIndex] = useState(5);
 
+  const displayHours = useMemo(() => {
+    return getDynamicDisplayHours(aggregations, aiSummary);
+  }, [aggregations, aiSummary]);
+
   // Construct dynamic dataset purely from real database aggregations or live ML predictor
-  const mlSlots = aiSummary?.ml_forecast?.dataset;
-  const dataset = STANDARD_HOURS.map((h, idx) => {
+  const dataset = displayHours.map((h) => {
     const bucket = aggregations?.hourlyBuckets?.[h];
     if (bucket && bucket.count > 0) {
       const avgDist =
@@ -53,11 +116,13 @@ export default function PeakFatigueCard({
         pitch: avgPitch,
         risk,
         hasData: true,
+        isPrediction: false,
       };
     }
 
-    if (mlSlots && mlSlots[idx] && mlSlots[idx].hasData) {
-      return mlSlots[idx];
+    const mlSlot = aiSummary?.ml_forecast?.hourly_map?.[h];
+    if (mlSlot && mlSlot.hasData) {
+      return mlSlot;
     }
 
     // Default standby for hours without real logged data
@@ -70,25 +135,39 @@ export default function PeakFatigueCard({
       pitch: '--',
       risk: 0,
       hasData: false,
+      isPrediction: false,
     };
   });
 
   const fallbackSlot = {
-    hour: '14.00',
+    hour: displayHours[0] || '14.00',
     status: 'standby',
     statusLabel: 'Standby',
     distance: '--',
     pitch: '--',
     risk: 0,
     hasData: false,
+    isPrediction: false,
   };
   const activeSlot = dataset[selectedIndex] || dataset[0] || fallbackSlot;
 
+  // Default selection to current hour or peak hour if present in displayHours
   useEffect(() => {
-    if (selectedIndex >= dataset.length) {
-      setSelectedIndex(0);
+    const curWib = getWIBHour(new Date());
+    const curHStr = `${curWib < 10 ? '0' : ''}${curWib}.00`;
+    const curIdx = displayHours.indexOf(curHStr);
+    if (curIdx !== -1) {
+      setSelectedIndex(curIdx);
+    } else {
+      const peakH = aggregations?.peakHour || aiSummary?.ml_forecast?.peak_hour;
+      const peakIdx = displayHours.indexOf(peakH);
+      if (peakIdx !== -1) {
+        setSelectedIndex(peakIdx);
+      } else if (selectedIndex >= dataset.length) {
+        setSelectedIndex(0);
+      }
     }
-  }, [dataset.length, selectedIndex]);
+  }, [displayHours, aggregations?.peakHour, aiSummary?.ml_forecast?.peak_hour]);
 
   const totalRecords = aggregations?.totalCount || aiSummary?.ml_forecast?.total_records || 0;
   const hasAnyLogs = totalRecords > 0;
@@ -233,10 +312,10 @@ export default function PeakFatigueCard({
 
         <div className="flex items-center gap-3 sm:gap-4 font-mono text-[11px] sm:text-xs text-slate-400">
           <span>
-            Avg Distance: <span className="text-slate-200 font-medium">{activeSlot?.distance ?? '--'} {activeSlot?.distance !== '--' && activeSlot?.distance !== null ? 'cm' : ''}</span>
+            Avg Distance: <span className="text-slate-200 font-medium">{activeSlot?.isPrediction && activeSlot?.distance !== '--' ? `~${activeSlot?.distance}` : activeSlot?.distance ?? '--'} {activeSlot?.distance !== '--' && activeSlot?.distance !== null ? 'cm' : ''}</span>
           </span>
           <span>
-            Avg Pitch: <span className="text-slate-200 font-medium">{activeSlot?.pitch ?? '--'}{activeSlot?.pitch !== '--' && activeSlot?.pitch !== null ? '°' : ''}</span>
+            Avg Pitch: <span className="text-slate-200 font-medium">{activeSlot?.isPrediction && activeSlot?.pitch !== '--' ? `~${activeSlot?.pitch}` : activeSlot?.pitch ?? '--'}{activeSlot?.pitch !== '--' && activeSlot?.pitch !== null ? '°' : ''}</span>
           </span>
           <span>
             Fatigue Index: <span className="text-slate-200 font-medium">{activeSlot?.risk ?? 0}%</span>

@@ -84,6 +84,18 @@ volatile unsigned long remoteAlarmUntil = 0;
 // Filtered pitch & roll angles
 float pitchAngle = 0.0;
 float rollAngle  = 0.0;
+float basePitch  = 0.0;  // Ergonomic upright baseline tare offset
+bool isCalibrated = false;
+
+inline float getEffectivePitch() {
+  return isCalibrated ? abs(pitchAngle - basePitch) : abs(pitchAngle);
+}
+
+void calibrateZeroBaseline() {
+  basePitch = pitchAngle;
+  isCalibrated = true;
+  Serial.printf("[ESP12E-CAL] Posture zero-baseline calibrated: %.1f deg\n", basePitch);
+}
 
 bool initMPU() {
   Wire.beginTransmission(MPU_ADDR);
@@ -109,12 +121,15 @@ void readMPU(float &outPitch, float &outRoll) {
     float y = (float)ay;
     float z = (float)az;
 
-    // Pitch: Torso forward/backward inclination angle (degrees)
-    float rawPitch = atan2(x, sqrt(y * y + z * z)) * 180.0 / M_PI;
+    // Pitch: Sagittal forward/backward flexion angle relative to vertical spine Y-axis
+    // Reference: Zulkifli et al. (IEEE 2021), Gonzalez et al. (MDPI Sensors 2022)
+    // Upright posture: az ~ 0, |ay| ~ 1g -> atan2(0, 1g) = 0.0 deg (SAFE)
+    // Forward slouching: az increases, ay decreases -> rawPitch increases smoothly
+    float rawPitch = atan2((float)az, (float)abs(ay)) * 180.0 / M_PI;
     // Roll: Lateral side tilt angle (degrees)
-    float rawRoll  = atan2(y, sqrt(x * x + z * z)) * 180.0 / M_PI;
+    float rawRoll  = atan2(x, sqrt(y * y + z * z)) * 180.0 / M_PI;
 
-    // Smooth filter (alpha = 0.3)
+    // Smooth low-pass filter (alpha = 0.3)
     outPitch = (outPitch * 0.7f) + (rawPitch * 0.3f);
     outRoll  = (outRoll  * 0.7f) + (rawRoll  * 0.3f);
   }
@@ -229,7 +244,9 @@ void loop() {
         incomingBuf[len] = '\0';
         String cmd = String(incomingBuf);
         cmd.trim();
-        if (cmd.startsWith("STATUS:BAHAYA") || cmd.startsWith("CMD:BUZZ=1") || cmd.equalsIgnoreCase("BUZZ_ON")) {
+        if (cmd.equalsIgnoreCase("CMD:CALIBRATE") || cmd.equalsIgnoreCase("CALIBRATE")) {
+          calibrateZeroBaseline();
+        } else if (cmd.startsWith("STATUS:BAHAYA") || cmd.startsWith("CMD:BUZZ=1") || cmd.equalsIgnoreCase("BUZZ_ON")) {
           remoteAlarmActive = true;
           remoteAlarmUntil = now + 1500; // Hold remote alarm for 1.5 seconds per packet
           Serial.println("[ESP12E] Remote Alarm Triggered via UDP!");
@@ -240,14 +257,25 @@ void loop() {
     }
   }
 
+  // Check Serial commands for Calibration
+  if (Serial.available()) {
+    String serialCmd = Serial.readStringUntil('\n');
+    serialCmd.trim();
+    if (serialCmd.equalsIgnoreCase("CMD:CALIBRATE") || serialCmd.equalsIgnoreCase("CALIBRATE")) {
+      calibrateZeroBaseline();
+    }
+  }
+
   if (now > remoteAlarmUntil) {
     remoteAlarmActive = false;
   }
 
-  // 4. Autonomous posture alarm + remote trigger
-  if (pitchAngle > 25.0f || remoteAlarmActive) {
+  // 4. Autonomous posture alarm + remote trigger based on Effective Relative Pitch
+  float effectivePitch = getEffectivePitch();
+
+  if (effectivePitch > 25.0f || remoteAlarmActive) {
     setBuzzer(HIGH);
-  } else if (pitchAngle > 10.0f) {
+  } else if (effectivePitch > 10.0f) {
     // Gentle warning pulse: 120ms pulse every 1.5s
     bool pulse = ((now % 1500) < 120);
     setBuzzer(pulse ? HIGH : LOW);
@@ -260,15 +288,15 @@ void loop() {
     lastStreamMillis = now;
 
     String localStatus = "AMAN";
-    if (pitchAngle > 25.0f) {
+    if (effectivePitch > 25.0f) {
       localStatus = "BAHAYA";
-    } else if (pitchAngle > 10.0f) {
+    } else if (effectivePitch > 10.0f) {
       localStatus = "WASPADA";
     }
 
     // A. Broadcast via ESP-NOW to ESP32-S3 (Primary Zero-Latency Link)
     if (espNowInitialized) {
-      spinePacket.pitch = pitchAngle;
+      spinePacket.pitch = effectivePitch;
       spinePacket.roll = rollAngle;
       spinePacket.ts = now;
       esp_now_send(broadcastMac, (uint8_t *)&spinePacket, sizeof(spinePacket));
@@ -278,7 +306,7 @@ void loop() {
     StaticJsonDocument<200> doc;
     doc["node"]     = "esp12e";
     doc["role"]     = "wearable_spine";
-    doc["pitch"]    = serialized(String(pitchAngle, 1));
+    doc["pitch"]    = serialized(String(effectivePitch, 1));
     doc["roll"]     = serialized(String(rollAngle, 1));
     doc["status"]   = localStatus;
     doc["esp_now"]  = espNowInitialized ? "ACTIVE" : "STANDBY";

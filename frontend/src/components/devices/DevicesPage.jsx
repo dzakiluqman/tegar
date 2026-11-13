@@ -154,30 +154,6 @@ const DEFAULT_MODULES = [
       ],
     },
   },
-  {
-    id: 'traffic-buzzer',
-    name: 'Traffic Light & Buzzer Unit',
-    hardware: 'Tri-Color LED + Piezo Buzzer',
-    iconType: 'sliders',
-    connectionLink: 'ESP32-S3 GPIO 1, 2, 3 (LED) & 47 (Buzzer)',
-    lastSync: getFormattedDate(),
-    status: 'Standby',
-    specs: {
-      core: 'Industrial Tri-Color LED + 85dB Piezo Buzzer',
-      firmware: 'PWM / GPIO Strobe Driver',
-      hardwareId: 'GPIO_PIN_1_2_3_47 (ESP32-S3)',
-      protocol: 'Active-High LED / Active-High Buzzer',
-    },
-    telemetry: {
-      primaryVal: 'STANDBY',
-      primaryUnit: 'STATUS',
-      secondaries: [
-        { label: 'Traffic Light', val: 'Red/Yel/Grn (GPIO 1/2/3)' },
-        { label: 'Buzzer Alarm', val: 'Active (GPIO 47)' },
-        { label: 'Feedback Link', val: 'Live Posture Sync' },
-      ],
-    },
-  },
 ];
 
 export default function DevicesPage({ onNavigateTab }) {
@@ -401,16 +377,6 @@ export default function DevicesPage({ onNavigateTab }) {
               },
             };
           }
-          if (mod.id === 'traffic-buzzer') {
-            return {
-              ...mod,
-              status: s3Live ? 'Active' : mod.status,
-              telemetry: {
-                ...mod.telemetry,
-                primaryVal: data.status || 'AMAN',
-              },
-            };
-          }
           return mod;
         })
       );
@@ -434,7 +400,7 @@ export default function DevicesPage({ onNavigateTab }) {
             if (mod.id === 'esp-controller') {
               return { ...mod, status: 'Active', connectionLink: portName };
             }
-            if (mod.id === 'hc-sr04' || mod.id === 'traffic-buzzer' || mod.id === 'ov3660') {
+            if (mod.id === 'hc-sr04' || mod.id === 'ov3660') {
               return { ...mod, status: 'Active' };
             }
             return mod;
@@ -467,7 +433,7 @@ export default function DevicesPage({ onNavigateTab }) {
           if (mod.id === 'esp-controller') {
             return { ...mod, status: 'Active', connectionLink: portName };
           }
-          if (mod.id === 'hc-sr04' || mod.id === 'traffic-buzzer' || mod.id === 'ov3660') {
+          if (mod.id === 'hc-sr04' || mod.id === 'ov3660') {
             return { ...mod, status: 'Active' };
           }
           return mod;
@@ -512,7 +478,7 @@ export default function DevicesPage({ onNavigateTab }) {
                 // Web Serial is active: protect USB-attached modules from standby overwrite!
                 setDevices((prev) =>
                   prev.map((mod) => {
-                    if (mod.id === 'esp-controller' || mod.id === 'hc-sr04' || mod.id === 'traffic-buzzer' || mod.id === 'ov3660') {
+                    if (mod.id === 'esp-controller' || mod.id === 'hc-sr04' || mod.id === 'ov3660') {
                       return { ...mod, status: 'Active' };
                     }
                     const incoming = data.modules.find((m) => m.id === mod.id);
@@ -574,7 +540,7 @@ export default function DevicesPage({ onNavigateTab }) {
                   connectionLink: portName,
                 };
               }
-              if (mod.id === 'hc-sr04' || mod.id === 'traffic-buzzer' || mod.id === 'ov3660') {
+              if (mod.id === 'hc-sr04' || mod.id === 'ov3660') {
                 return {
                   ...mod,
                   status: 'Active',
@@ -1005,39 +971,6 @@ export default function DevicesPage({ onNavigateTab }) {
             </button>
           </div>
 
-          {/* Web Serial Live Diagnostic Bar */}
-          {webSerialDriver.isConnected && (
-            <div className="w-full rounded-2xl bg-[#131522] border border-[#282a3d] px-4 py-2.5 flex flex-wrap items-center justify-between gap-3 text-xs font-mono shadow-md">
-              <div className="flex items-center gap-2.5 flex-wrap">
-                <span className="flex items-center gap-1.5 font-semibold text-emerald-400">
-                  <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
-                  {webSerialDriver.getPortName() || 'USB Single Serial (COM7)'}
-                </span>
-                <span className="text-slate-500">•</span>
-                <span className="text-slate-300">115200 Baud</span>
-                <span className="text-slate-500">•</span>
-                <span className="text-purple-300">Frames: {serialDiag.rxCount || 0}</span>
-                {serialDiag.lastLine && (
-                  <>
-                    <span className="text-slate-500">•</span>
-                    <span className="text-slate-400 truncate max-w-[280px] sm:max-w-[420px]" title={serialDiag.lastLine}>
-                      "{serialDiag.lastLine}"
-                    </span>
-                  </>
-                )}
-              </div>
-              <div className="flex items-center gap-2">
-                <button
-                  onClick={handleResetDevice}
-                  className="px-3 py-1 rounded-lg bg-purple-500/10 hover:bg-purple-500/20 text-purple-300 border border-purple-500/30 text-[11px] transition-colors cursor-pointer"
-                  title="Pulse DTR/RTS signals to reboot ESP32-S3 microcontroller"
-                >
-                  Pulse Reset
-                </button>
-              </div>
-            </div>
-          )}
-
           {/* Balanced 2-Column Bento-Grid: Left Modules List & Right Dynamic Inspector */}
           <div className="w-full grid grid-cols-1 lg:grid-cols-12 gap-6 items-stretch">
             {/* LEFT: Hardware Modules List (4 Modules) */}
@@ -1219,73 +1152,6 @@ export default function DevicesPage({ onNavigateTab }) {
                       ))}
                     </div>
                   </div>
-                </div>
-
-                {/* Clean Dark Viewport Box: Interactive Pin Testing for Actuators */}
-                <div className="w-full rounded-2xl bg-[#06070d] border border-[#161826] h-48 mt-6 overflow-hidden relative flex items-center justify-center p-3 select-none">
-                  {selectedDevice.id === 'traffic-buzzer' ? (
-                    <div className="w-full h-full flex flex-col justify-between p-1">
-                      <div className="flex items-center justify-between">
-                        <span className="text-[11px] font-semibold text-slate-300">Manual Actuator Testing</span>
-                        <button
-                          type="button"
-                          onClick={handleTestActuators}
-                          className="px-2.5 py-1 text-[11px] font-medium rounded-lg bg-purple-600/30 hover:bg-purple-600/50 border border-purple-500/50 text-purple-200 transition-colors cursor-pointer"
-                        >
-                          ⚡ Run Test Sweep
-                        </button>
-                      </div>
-                      <div className="grid grid-cols-4 gap-2 my-1">
-                        <button
-                          type="button"
-                          onClick={() => handleTogglePin('red', 1)}
-                          className="py-1.5 px-2 rounded-lg bg-red-950/40 hover:bg-red-900/60 border border-red-500/50 text-red-400 text-xs font-medium text-center transition-colors cursor-pointer"
-                        >
-                          🔴 Red (IO1)
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => handleTogglePin('yel', 1)}
-                          className="py-1.5 px-2 rounded-lg bg-amber-950/40 hover:bg-amber-900/60 border border-amber-500/50 text-amber-400 text-xs font-medium text-center transition-colors cursor-pointer"
-                        >
-                          🟡 Yel (IO2)
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => handleTogglePin('grn', 1)}
-                          className="py-1.5 px-2 rounded-lg bg-emerald-950/40 hover:bg-emerald-900/60 border border-emerald-500/50 text-emerald-400 text-xs font-medium text-center transition-colors cursor-pointer"
-                        >
-                          🟢 Grn (IO3)
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => handleTogglePin('buzzer', 1)}
-                          className="py-1.5 px-2 rounded-lg bg-blue-950/40 hover:bg-blue-900/60 border border-blue-500/50 text-blue-400 text-xs font-medium text-center transition-colors cursor-pointer"
-                        >
-                          🔊 Beep (IO47/21)
-                        </button>
-                      </div>
-                      <div className="flex items-center justify-between text-[11px] text-slate-400 pt-1.5 border-t border-slate-800">
-                        <span>Buzzer Polarity:</span>
-                        <div className="flex gap-1.5">
-                          <button
-                            type="button"
-                            onClick={() => handleTogglePolarity('NORMAL')}
-                            className="px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-slate-300 text-[10px] cursor-pointer"
-                          >
-                            Active-High
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => handleTogglePolarity('INVERT')}
-                            className="px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-slate-300 text-[10px] cursor-pointer"
-                          >
-                            Active-Low
-                          </button>
-                        </div>
-                      </div>
-                    </div>
-                  ) : null}
                 </div>
               </div>
             </div>

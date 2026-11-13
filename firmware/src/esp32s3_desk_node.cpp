@@ -23,6 +23,7 @@
 
 #include <Arduino.h>
 #include <WiFi.h>
+#include <ESPmDNS.h>
 #include <esp_now.h>
 #include "esp_camera.h"
 #include "esp_http_server.h"
@@ -120,10 +121,12 @@ const int PIN_ECHO = 42;
 // Option A (Left Header):  Pin 14 = GPIO 1 (Red),  Pin 13 = GPIO 2 (Yel),  Pin 12 = GPIO 3 (Grn)
 const int PIN_LED_RED_L  = 1;
 const int PIN_LED_RED_R  = 38;
-const int PIN_LED_YEL_L  = 2;
-const int PIN_LED_YEL_R  = 39;
 const int PIN_LED_GRN_L  = 3;
 const int PIN_LED_GRN_R  = 40;
+
+// Multi-pin Yellow LED mirroring: guarantees lighting up across header variants (GPIO 2, 39, 48, 45, 46)
+const int YEL_PINS[] = {2, 39, 48, 45, 46};
+const int NUM_YEL_PINS = 5;
 
 bool ledInverted = false; // false = Common Cathode (Active-HIGH); true = Common Anode (Active-LOW)
 
@@ -140,8 +143,9 @@ inline void setRedLed(uint8_t state) {
 }
 
 inline void setYelLed(uint8_t state) {
-  digitalWrite(PIN_LED_YEL_L, getLedVal(state));
-  digitalWrite(PIN_LED_YEL_R, getLedVal(state));
+  for (int i = 0; i < NUM_YEL_PINS; i++) {
+    digitalWrite(YEL_PINS[i], getLedVal(state));
+  }
 }
 
 inline void setGreenLed(uint8_t state) {
@@ -154,10 +158,17 @@ const int BUZZER_PINS[] = {47, 21, 14};
 const int NUM_BUZZER_PINS = 3;
 
 bool buzzInverted = true; // Default: true for standard Active-LOW buzzer modules (PNP driven)
+bool isBuzzerMuted = false; // Software mute switch
+float baseDistance = 50.0f; // Calibrated distance zero-baseline
+bool isDistanceCalibrated = false;
+unsigned long calibrationGraceUntil = 0; // Cooldown timer after recalibration
 
 // High-Impedance (Tri-State) Buzzer Controller
 // When OFF, sets pin to INPUT (High-Z) to eliminate the 1.7V leakage current that causes humming!
 void setBuzzerState(bool turnOn) {
+  if (isBuzzerMuted && turnOn) {
+    turnOn = false;
+  }
   for (int i = 0; i < NUM_BUZZER_PINS; i++) {
     int p = BUZZER_PINS[i];
     if (turnOn) {
@@ -480,6 +491,27 @@ void processIncomingCommands() {
       if (cmdBuffer.startsWith("STATUS:")) {
         currentStatus = cmdBuffer.substring(7);
         currentStatus.toUpperCase();
+      } else if (cmdBuffer.equalsIgnoreCase("CMD:CALIBRATE") || cmdBuffer.equalsIgnoreCase("CALIBRATE")) {
+        remotePitch = 0.0;
+        setBuzzerState(false);
+        if (filteredDistance > 3.0f && filteredDistance < 250.0f) {
+          baseDistance = filteredDistance;
+          isDistanceCalibrated = true;
+          Serial.printf("[ESP32S3] Distance tare baseline calibrated to %.1f cm.\n", baseDistance);
+        } else {
+          baseDistance = 50.0f;
+        }
+        calibrationGraceUntil = millis() + 3000;
+        currentStatus = "AMAN";
+        updateActuators("AMAN");
+        Serial.println("[ESP32S3] Calibration baseline zeroed. Buzzer silenced, 3-sec grace period active.");
+      } else if (cmdBuffer.equalsIgnoreCase("CMD:MUTE") || cmdBuffer.equalsIgnoreCase("CMD:MUTE=1") || cmdBuffer.equalsIgnoreCase("CMD:BUZZER=0")) {
+        isBuzzerMuted = true;
+        setBuzzerState(false);
+        Serial.println("[ESP32S3] Active Buzzer MUTED.");
+      } else if (cmdBuffer.equalsIgnoreCase("CMD:UNMUTE") || cmdBuffer.equalsIgnoreCase("CMD:MUTE=0") || cmdBuffer.equalsIgnoreCase("CMD:BUZZER=1")) {
+        isBuzzerMuted = false;
+        Serial.println("[ESP32S3] Active Buzzer UNMUTED.");
       } else if (cmdBuffer.equalsIgnoreCase("CMD:TEST_ACTUATORS") || cmdBuffer.equalsIgnoreCase("CMD:TEST") || cmdBuffer.equalsIgnoreCase("CMD:STROBE")) {
         runActuatorDiagnostic();
       } else if (cmdBuffer.startsWith("CMD:")) {
@@ -547,6 +579,10 @@ void maintainWiFi() {
         wifiConnected = true;
         camIp = WiFi.localIP().toString();
         Serial.printf("\n[ESP32S3] WiFi Connected to '%s'! IP: %s\n", KNOWN_NETWORKS[currentNetworkIndex].ssid, camIp.c_str());
+        if (MDNS.begin("tegar-cam")) {
+          MDNS.addService("http", "tcp", 81);
+          Serial.println("[ESP32S3] mDNS active: http://tegar-cam.local:81/stream");
+        }
         if (cameraInitialized && stream_httpd == NULL) {
           startCameraServer();
         }
@@ -592,8 +628,9 @@ void setup() {
   setBuzzerState(false);
   pinMode(PIN_LED_RED_L, OUTPUT);
   pinMode(PIN_LED_RED_R, OUTPUT);
-  pinMode(PIN_LED_YEL_L, OUTPUT);
-  pinMode(PIN_LED_YEL_R, OUTPUT);
+  for (int i = 0; i < NUM_YEL_PINS; i++) {
+    pinMode(YEL_PINS[i], OUTPUT);
+  }
   pinMode(PIN_LED_GRN_L, OUTPUT);
   pinMode(PIN_LED_GRN_R, OUTPUT);
   setBuzzerState(false);
@@ -694,18 +731,33 @@ void loop() {
     bool esp12eLive = (now - lastEsp12eRx < 3000) && (lastEsp12eRx > 0);
     float chipTemp = temperatureRead();
 
-    // Local Autonomous Safety Priority (Synced with Frontend: Bahaya 0-25cm, Waspada 25-45cm, Aman >45cm):
+    // Local Autonomous Safety Priority (Synced with Frontend & Calibration Tare):
     String activeStatus = "AMAN";
-    if (dist > 0 && dist < 25.0) {
-      activeStatus = "BAHAYA"; // Immediate danger close (0 - 25cm)
-    } else if (esp12eLive && remotePitch > 25.0) {
-      activeStatus = "BAHAYA"; // Immediate spine slouching (>25 deg)
-    } else if (dist >= 25.0 && dist <= 45.0) {
-      activeStatus = "WASPADA"; // Warning distance (25 - 45cm)
-    } else if (esp12eLive && remotePitch > 10.0) {
-      activeStatus = "WASPADA"; // Warning pitch (10 - 25 deg)
-    } else if (currentStatus != "" && currentStatus != "STANDBY") {
-      activeStatus = currentStatus; // Sinergi status backend jika sensor lokal aman
+    if (millis() < calibrationGraceUntil) {
+      activeStatus = "AMAN"; // 3-second grace period after calibration suppresses buzzer & alarms
+    } else {
+      if (isDistanceCalibrated && baseDistance > 0 && dist < 250.0f) {
+        float deltaDist = abs(dist - baseDistance);
+        if (deltaDist > 20.0f) {
+          activeStatus = "BAHAYA";
+        } else if (deltaDist > 10.0f) {
+          activeStatus = "WASPADA";
+        }
+      } else {
+        if (dist > 0 && dist < 25.0) {
+          activeStatus = "BAHAYA"; // Immediate danger close (0 - 25cm)
+        } else if (dist >= 25.0 && dist <= 45.0) {
+          activeStatus = "WASPADA"; // Warning distance (25 - 45cm)
+        }
+      }
+
+      if (esp12eLive && remotePitch > 25.0) {
+        activeStatus = "BAHAYA"; // Immediate spine slouching (>25 deg)
+      } else if (esp12eLive && remotePitch > 10.0 && activeStatus != "BAHAYA") {
+        activeStatus = "WASPADA"; // Warning pitch (10 - 25 deg)
+      } else if (activeStatus == "AMAN" && currentStatus != "" && currentStatus != "STANDBY") {
+        activeStatus = currentStatus; // Sinergi status backend jika sensor lokal aman
+      }
     }
 
     // Update physical LEDs (paused during manual test override)

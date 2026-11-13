@@ -646,9 +646,9 @@ export async function fetchTelemetryAggregations(userId, timeFilter = 'today') {
     const avgPitch = logs.reduce((sum, l) => sum + Number(l.pitch || 0), 0) / totalCount;
     const avgDistance = logs.reduce((sum, l) => sum + Number(l.distance || 0), 0) / totalCount;
 
-    // Hourly Distribution for Peak Fatigue (in official WIB hours)
+    // Hourly Distribution for Peak Fatigue (in official WIB hours, full 24-hour coverage)
     const hourlyBuckets = {};
-    for (let h = 8; h <= 20; h++) {
+    for (let h = 0; h <= 23; h++) {
       const hStr = h < 10 ? `0${h}.00` : `${h}.00`;
       hourlyBuckets[hStr] = { safe: 0, warning: 0, danger: 0, count: 0, pitches: [], distances: [] };
     }

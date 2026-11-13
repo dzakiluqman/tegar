@@ -22,6 +22,8 @@ STANDARD_HOURS = [
     "13.00", "14.00", "15.00", "16.00", "17.00"
 ]
 
+ALL_HOURS = [f"{h:02d}.00" for h in range(24)]
+
 class PosturalFatiguePredictor:
     """
     Predictive Fatigue Forecasting Engine using cumulative strain modeling.
@@ -51,10 +53,10 @@ class PosturalFatiguePredictor:
                 "total": 0,
                 "strain_score": 0.0
             }
-            for h in STANDARD_HOURS
+            for h in ALL_HOURS
         }
 
-        # 1. Bucket telemetry into standard work hours
+        # 1. Bucket telemetry into 24-hour day
         for log in telemetry_logs:
             created = log.get("created_at")
             if not created:
@@ -94,7 +96,15 @@ class PosturalFatiguePredictor:
                 bucket["strain_score"] += (pitch_strain + dist_strain)
 
         # 2. Compute ML Forecast Metrics per Hour
-        dataset = []
+        logged_hours = [int(h.split(".")[0]) for h in ALL_HOURS if hourly_stats[h]["total"] > 0]
+        has_logs = len(logged_hours) > 0
+        last_logged_hour = max(logged_hours) if has_logs else -1
+
+        last_observed_pitch = 0.0
+        last_observed_dist = 50.0
+
+        all_hours_dataset = []
+        hourly_map = {}
         max_risk = 0.0
         peak_hour = "14.00"
         total_bahaya = sum(b["danger_count"] for b in hourly_stats.values())
@@ -103,13 +113,16 @@ class PosturalFatiguePredictor:
         all_dists = [d for b in hourly_stats.values() for d in b["distances"]]
         avg_dist = round(sum(all_dists) / len(all_dists), 1) if all_dists else 50.0
 
-        for h in STANDARD_HOURS:
+        for h in ALL_HOURS:
             b = hourly_stats[h]
+            h_int = int(h.split(".")[0])
             has_data = b["total"] > 0
 
             if has_data:
                 avg_p = sum(b["pitches"]) / len(b["pitches"])
                 avg_d = sum(b["distances"]) / len(b["distances"])
+                last_observed_pitch = avg_p
+                last_observed_dist = avg_d
                 danger_pct = (b["danger_count"] / b["total"]) * 100.0
                 warning_pct = (b["warning_count"] / b["total"]) * 100.0
 
@@ -135,7 +148,7 @@ class PosturalFatiguePredictor:
                     max_risk = risk
                     peak_hour = h
 
-                dataset.append({
+                slot_data = {
                     "hour": h,
                     "height": height,
                     "status": status,
@@ -144,10 +157,50 @@ class PosturalFatiguePredictor:
                     "pitch": round(avg_p, 1),
                     "risk": int(risk),
                     "hasData": True,
+                    "isPrediction": False,
                     "sampleCount": b["total"]
-                })
+                }
+                all_hours_dataset.append(slot_data)
+                hourly_map[h] = slot_data
+            elif has_logs and last_logged_hour < h_int <= last_logged_hour + 4:
+                # Progressive EWMA Ergonomic Fatigue Forecasting for upcoming hours
+                hour_offset = h_int - last_logged_hour
+                projected_pitch = min(30.0, round(last_observed_pitch + hour_offset * 1.6, 1))
+                projected_dist = max(30.0, round(last_observed_dist - hour_offset * 1.2, 1))
+                projected_risk = min(100, round(max_risk * 0.7 + hour_offset * 12.0 + (projected_pitch / 30.0) * 15.0))
+
+                if projected_risk >= 60:
+                    status = "danger"
+                    status_label = "Predicted Danger"
+                elif projected_risk >= 35:
+                    status = "warning"
+                    status_label = "Predicted Warning"
+                else:
+                    status = "safe"
+                    status_label = "Predicted Safe"
+
+                height = min(95, max(20, int(projected_risk * 0.75 + (projected_pitch / 30.0) * 35)))
+
+                if projected_risk > max_risk:
+                    max_risk = projected_risk
+                    peak_hour = h
+
+                slot_data = {
+                    "hour": h,
+                    "height": height,
+                    "status": status,
+                    "statusLabel": status_label,
+                    "distance": projected_dist,
+                    "pitch": projected_pitch,
+                    "risk": int(projected_risk),
+                    "hasData": True,
+                    "isPrediction": True,
+                    "sampleCount": 0
+                }
+                all_hours_dataset.append(slot_data)
+                hourly_map[h] = slot_data
             else:
-                dataset.append({
+                slot_data = {
                     "hour": h,
                     "height": 14,
                     "status": "standby",
@@ -156,8 +209,13 @@ class PosturalFatiguePredictor:
                     "pitch": "--",
                     "risk": 0,
                     "hasData": False,
+                    "isPrediction": False,
                     "sampleCount": 0
-                })
+                }
+                all_hours_dataset.append(slot_data)
+                hourly_map[h] = slot_data
+
+        dataset = [hourly_map[h] for h in STANDARD_HOURS]
 
         # 3. Formulate Actionable Ergonomic Insights
         insights = []
@@ -227,6 +285,8 @@ class PosturalFatiguePredictor:
             "average_pitch": avg_pitch,
             "average_distance": avg_dist,
             "dataset": dataset,
+            "all_hours_dataset": all_hours_dataset,
+            "hourly_map": hourly_map,
             "insights": insights,
             "timestamp": time.time()
         }

@@ -25,11 +25,14 @@ import {
   Usb,
   Camera,
   CameraOff,
+  Volume2,
+  VolumeX,
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import InsightsPage from '../insights/InsightsPage';
 import DevicesPage from '../devices/DevicesPage';
 import { webSerialDriver } from '../../lib/webSerial';
+import { startClientPoseTracking } from '../../lib/mediapipePose';
 import {
   createMonitoringSession,
   closeMonitoringSession,
@@ -384,12 +387,14 @@ export default function TelemetryDashboard({ onNavigateTab }) {
   const [isRecalibrating, setIsRecalibrating] = useState(false);
   const [aiFps, setAiFps] = useState(0.0);
   const [streamMode] = useState('annotated');
-  const [espCamStreamUrl, setEspCamStreamUrl] = useState('');
-  const [espCamIp, setEspCamIp] = useState('');
+  const [espCamStreamUrl, setEspCamStreamUrl] = useState(() => localStorage.getItem('tegar_stream_url') || '');
+  const [espCamIp, setEspCamIp] = useState(() => localStorage.getItem('tegar_cam_ip') || '');
   const [espCamActive, setEspCamActive] = useState(true);
   const [espCamError, setEspCamError] = useState(false);
-  const [customStreamUrl, setCustomStreamUrl] = useState('');
+  const [customStreamUrl, setCustomStreamUrl] = useState(() => localStorage.getItem('tegar_custom_stream_url') || '');
   const [streamKey, setStreamKey] = useState(Date.now());
+  const [showStreamSettings, setShowStreamSettings] = useState(false);
+  const [manualIpInput, setManualIpInput] = useState('');
   const lastGraphUpdateRef = useRef(0);
 
   // Pure Real-Time Sensor Telemetry State (Zero Simulation Data)
@@ -400,9 +405,9 @@ export default function TelemetryDashboard({ onNavigateTab }) {
   const [hardwareMode, setHardwareMode] = useState('STANDBY'); // 'HARDWARE' | 'STANDBY'
   const [connectedPort, setConnectedPort] = useState(null);
 
-  // MediaPipe Vision & Slouching Validation ("Membungkuk") State
+  // MediaPipe Vision & Slouching Validation State
   const [isSlouching, setIsSlouching] = useState(false);
-  const [slouchLabel, setSlouchLabel] = useState('TEGAP');
+  const [slouchLabel, setSlouchLabel] = useState('UPRIGHT');
   const [visualStatus, setVisualStatus] = useState('STANDBY');
   const [neckAngle, setNeckAngle] = useState(null);
   const [socTemp, setSocTemp] = useState(null);
@@ -414,10 +419,36 @@ export default function TelemetryDashboard({ onNavigateTab }) {
 
   // Universal Camera PnP (Browser Webcam / ESP32-S3 Stream)
   const videoRef = useRef(null);
+  const poseCanvasRef = useRef(null);
   const mediaStreamRef = useRef(null);
+  const poseTrackerCleanupRef = useRef(null);
   const [cameraSource, setCameraSource] = useState('webcam'); // 'webcam' | 'stream'
   const [webcamActive, setWebcamActive] = useState(false);
   const [webcamError, setWebcamError] = useState(null);
+  const [webcamFps, setWebcamFps] = useState(30);
+  const [isBuzzerMuted, setIsBuzzerMuted] = useState(false);
+
+  const handleToggleBuzzerMute = async () => {
+    const nextState = !isBuzzerMuted;
+    setIsBuzzerMuted(nextState);
+    if (webSerialDriver && webSerialDriver.isConnected) {
+      await webSerialDriver.sendCommand(nextState ? 'CMD:MUTE=1' : 'CMD:MUTE=0');
+    }
+  };
+
+  // Dynamic ESP32-S3 Stream URL Resolver (mDNS hostname, USB auto-detected IP, or SoftAP)
+  const activeStreamUrl = useMemo(() => {
+    if (customStreamUrl) {
+      return customStreamUrl.includes('?') ? `${customStreamUrl}&t=${streamKey}` : `${customStreamUrl}?t=${streamKey}`;
+    }
+    if (espCamStreamUrl) {
+      return espCamStreamUrl.includes('?') ? `${espCamStreamUrl}&t=${streamKey}` : `${espCamStreamUrl}?t=${streamKey}`;
+    }
+    if (espCamIp) {
+      return `http://${espCamIp}:81/stream?t=${streamKey}`;
+    }
+    return `http://tegar-cam.local:81/stream?t=${streamKey}`;
+  }, [customStreamUrl, espCamStreamUrl, espCamIp, streamKey]);
 
   // Start Browser Webcam (PnP Native)
   const startWebcam = useCallback(async () => {
@@ -433,7 +464,7 @@ export default function TelemetryDashboard({ onNavigateTab }) {
       mediaStreamRef.current = stream;
       if (videoRef.current) {
         videoRef.current.srcObject = stream;
-        videoRef.current.play().catch(() => {});
+        await videoRef.current.play().catch(() => {});
       }
       setWebcamActive(true);
     } catch (err) {
@@ -445,6 +476,10 @@ export default function TelemetryDashboard({ onNavigateTab }) {
 
   // Stop Browser Webcam
   const stopWebcam = useCallback(() => {
+    if (poseTrackerCleanupRef.current) {
+      try { poseTrackerCleanupRef.current(); } catch {}
+      poseTrackerCleanupRef.current = null;
+    }
     if (mediaStreamRef.current) {
       mediaStreamRef.current.getTracks().forEach((track) => track.stop());
       mediaStreamRef.current = null;
@@ -452,12 +487,92 @@ export default function TelemetryDashboard({ onNavigateTab }) {
     if (videoRef.current) {
       videoRef.current.srcObject = null;
     }
+    if (poseCanvasRef.current) {
+      const ctx = poseCanvasRef.current.getContext('2d');
+      if (ctx) ctx.clearRect(0, 0, poseCanvasRef.current.width, poseCanvasRef.current.height);
+    }
     setWebcamActive(false);
   }, []);
 
-  // Cleanup webcam stream on unmount
+  // Client-Side MediaPipe Pose Real-Time Tracking Loop on Webcam Stream
+  useEffect(() => {
+    let active = true;
+
+    if (webcamActive && cameraSource === 'webcam' && videoRef.current && poseCanvasRef.current) {
+      const initTracking = async () => {
+        try {
+          if (poseTrackerCleanupRef.current) {
+            poseTrackerCleanupRef.current();
+            poseTrackerCleanupRef.current = null;
+          }
+          const cleanup = await startClientPoseTracking(
+            videoRef.current,
+            poseCanvasRef.current,
+            {
+              onMetrics: (metrics) => {
+                if (!active) return;
+                if (metrics.personDetected) {
+                  setNeckAngle(metrics.neckAngle);
+                  setIsSlouching(metrics.isSlouching);
+                  setSlouchLabel(metrics.slouchLabel);
+                  setVisualStatus(metrics.status);
+
+                  if (hardwareMode === 'STANDBY' || (distance === null && pitch === null)) {
+                    setPostureStatus(metrics.status);
+                  }
+                } else {
+                  setNeckAngle(null);
+                  setIsSlouching(false);
+                  setSlouchLabel('NO PERSON');
+                  setVisualStatus('STANDBY');
+                }
+              },
+              onFps: (fps) => {
+                if (!active) return;
+                setWebcamFps(fps);
+                setAiFps(fps);
+              },
+              onError: (err) => {
+                console.warn('Pose tracking notice:', err);
+              },
+            }
+          );
+          if (active) {
+            poseTrackerCleanupRef.current = cleanup;
+          } else {
+            cleanup();
+          }
+        } catch (err) {
+          console.warn('Pose tracking initialization error:', err);
+        }
+      };
+
+      const timer = setTimeout(() => {
+        initTracking();
+      }, 200);
+
+      return () => {
+        active = false;
+        clearTimeout(timer);
+        if (poseTrackerCleanupRef.current) {
+          poseTrackerCleanupRef.current();
+          poseTrackerCleanupRef.current = null;
+        }
+      };
+    } else {
+      if (poseTrackerCleanupRef.current) {
+        poseTrackerCleanupRef.current();
+        poseTrackerCleanupRef.current = null;
+      }
+    }
+  }, [webcamActive, cameraSource]);
+
+  // Cleanup webcam stream & pose tracker on unmount
   useEffect(() => {
     return () => {
+      if (poseTrackerCleanupRef.current) {
+        try { poseTrackerCleanupRef.current(); } catch {}
+      }
       if (mediaStreamRef.current) {
         mediaStreamRef.current.getTracks().forEach((track) => track.stop());
       }
@@ -645,10 +760,13 @@ export default function TelemetryDashboard({ onNavigateTab }) {
       }
       if (data.cam_stream) {
         setEspCamStreamUrl(data.cam_stream);
+        try { localStorage.setItem('tegar_stream_url', data.cam_stream); } catch {}
         setEspCamActive(true);
+        setEspCamError(false);
       }
       if (data.cam_ip) {
         setEspCamIp(data.cam_ip);
+        try { localStorage.setItem('tegar_cam_ip', data.cam_ip); } catch {}
       }
       if (data.device) {
         setConnectedPort(data.device);
@@ -971,29 +1089,41 @@ export default function TelemetryDashboard({ onNavigateTab }) {
     setIsRecalibrating(true);
 
     try {
-      const res = await fetch('http://127.0.0.1:8000/api/telemetry/calibrate', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          user_id: user?.id,
-          target_distance: 50.0,
-        }),
-      });
-
-      if (res.ok) {
-        const result = await res.json();
-        if (user?.id) {
-          await saveCalibrationOffset(user.id, result.calibration);
-        }
+      // 1. Hardware baseline tare over Web Serial CDC (zeroes MPU-6050 & HC-SR04 baseline)
+      if (webSerialDriver && webSerialDriver.isConnected) {
+        await webSerialDriver.sendCommand('CMD:CALIBRATE');
       }
-    } catch {
+
+      // 2. Notify Python backend calibration endpoint if online
+      try {
+        const res = await fetch('http://127.0.0.1:8000/api/telemetry/calibrate', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            user_id: user?.id,
+            target_distance: 50.0,
+          }),
+        });
+
+        if (res.ok) {
+          const result = await res.json();
+          if (user?.id) {
+            await saveCalibrationOffset(user.id, result.calibration);
+          }
+        }
+      } catch {
+        // Backend offline (e.g. running standalone on Vercel) - hardware zero tare is active
+      }
+
       const newLog = {
         id: Date.now(),
         time: new Date().toLocaleTimeString('en-US', { hour12: false }),
         badge: 'CALIBRATE',
-        desc: `Sensors calibrated to ideal baseline (Distance baseline: ${distance !== null ? distance.toFixed(1) : 50.0} cm, pitch: 0.0°)`,
+        desc: `Sensors zero-baseline recalibrated (Upright posture tared to 0.0° pitch, distance baseline: ${distance !== null ? distance.toFixed(1) : 50.0} cm)`,
       };
       setLogs((prev) => [newLog, ...prev.slice(0, 40)]);
+    } catch (err) {
+      console.warn('Recalibration error:', err);
     } finally {
       setTimeout(() => {
         setIsRecalibrating(false);
@@ -1071,19 +1201,6 @@ export default function TelemetryDashboard({ onNavigateTab }) {
         </div>
 
         <div className="flex items-center gap-3 sm:gap-4 ml-auto relative">
-          {/* Quick Connect USB Button */}
-          {!webSerialConnected && (
-            <button
-              onClick={handleConnectUsb}
-              disabled={webSerialConnecting}
-              className="px-3.5 py-2 rounded-full text-xs font-medium bg-[#9764E9]/20 hover:bg-[#9764E9]/30 text-purple-300 border border-[#9764E9]/40 transition-all flex items-center gap-1.5 cursor-pointer shadow-sm disabled:opacity-50"
-              title="Connect USB Single Serial (COM7)"
-            >
-              <Usb className={`w-3.5 h-3.5 ${webSerialConnecting ? 'animate-spin' : 'text-purple-400'}`} />
-              <span className="hidden sm:inline">{webSerialConnecting ? 'Connecting...' : 'Connect USB'}</span>
-            </button>
-          )}
-
           {/* Notification Bell */}
           <div className="relative">
             <button
@@ -1262,16 +1379,41 @@ export default function TelemetryDashboard({ onNavigateTab }) {
                 </p>
               </div>
 
-              {/* 1-Click Recalibration Button */}
-              <button
-                onClick={handleRecalibrate}
-                disabled={isRecalibrating || hardwareMode === 'STANDBY'}
-                className="rounded-full px-7 py-2.5 bg-gradient-to-r from-[#28293F] to-[#9764E9] text-white text-sm font-medium hover:brightness-110 active:scale-95 transition-all duration-200 shadow-lg shadow-[#9764E9]/30 border border-purple-400/25 flex items-center justify-center gap-2 cursor-pointer shrink-0 disabled:opacity-50 disabled:cursor-not-allowed"
-                title="Sit upright and click to set ideal posture zero-point baseline"
-              >
-                <RefreshCw className={`w-4 h-4 ${isRecalibrating ? 'animate-spin' : ''}`} />
-                <span>{isRecalibrating ? 'Recalibrating...' : 'Recalibration'}</span>
-              </button>
+              {/* Action Buttons: Mute Buzzer & 1-Click Recalibration */}
+              <div className="flex items-center gap-2.5 flex-wrap">
+                <button
+                  type="button"
+                  onClick={handleToggleBuzzerMute}
+                  className={`rounded-full px-4 py-2 text-xs font-medium border flex items-center gap-1.5 transition-all cursor-pointer shadow-sm ${
+                    isBuzzerMuted
+                      ? 'bg-amber-950/40 border-amber-500/50 text-amber-300 hover:bg-amber-900/50'
+                      : 'bg-[#1e1f32]/60 border-slate-700/60 text-slate-300 hover:border-purple-400/50 hover:text-white'
+                  }`}
+                  title={isBuzzerMuted ? 'Buzzer Muted (Click to Unmute)' : 'Mute Buzzer Alarm'}
+                >
+                  {isBuzzerMuted ? (
+                    <>
+                      <VolumeX className="w-3.5 h-3.5 text-amber-400" />
+                      <span>Muted</span>
+                    </>
+                  ) : (
+                    <>
+                      <Volume2 className="w-3.5 h-3.5 text-slate-400" />
+                      <span>Mute Alarm</span>
+                    </>
+                  )}
+                </button>
+
+                <button
+                  onClick={handleRecalibrate}
+                  disabled={isRecalibrating || hardwareMode === 'STANDBY'}
+                  className="rounded-full px-6 py-2.5 bg-gradient-to-r from-[#28293F] to-[#9764E9] text-white text-sm font-medium hover:brightness-110 active:scale-95 transition-all duration-200 shadow-lg shadow-[#9764E9]/30 border border-purple-400/25 flex items-center justify-center gap-2 cursor-pointer shrink-0 disabled:opacity-50 disabled:cursor-not-allowed"
+                  title="Sit upright and click to set ideal posture zero-point baseline"
+                >
+                  <RefreshCw className={`w-4 h-4 ${isRecalibrating ? 'animate-spin' : ''}`} />
+                  <span>{isRecalibrating ? 'Recalibrating...' : 'Recalibration'}</span>
+                </button>
+              </div>
             </div>
 
             {/* Row of 2 Cards: Distance (Col 1) and Pitch (Col 2) */}
@@ -1374,8 +1516,8 @@ export default function TelemetryDashboard({ onNavigateTab }) {
 
           {/* ROW 1 - RIGHT: AI MediaPipe Pose Stream (PnP Native Webcam / ESP32-S3-CAM) */}
           <div className="lg:col-span-5 xl:col-span-4 h-full">
-            <div className={`rounded-3xl p-6 border ${theme.card} backdrop-blur-md flex flex-col justify-between h-full`}>
-              {/* Header: Exact match to user mockup with dynamic PnP badge */}
+            <div className={`rounded-3xl p-6 border ${theme.card} backdrop-blur-md flex flex-col justify-between h-full relative`}>
+              {/* Header: Mode Toggle, Stream Settings, & PnP Badge */}
               <div className="flex items-center justify-between">
                 <div className="flex items-center gap-2.5">
                   <RefreshCcwDot className="w-5 h-5 text-[#9764E9]" />
@@ -1384,32 +1526,171 @@ export default function TelemetryDashboard({ onNavigateTab }) {
                   </span>
                 </div>
                 <div className="flex items-center gap-1.5">
+                  <button
+                    onClick={() => {
+                      if (cameraSource === 'webcam') {
+                        stopWebcam();
+                        setCameraSource('stream');
+                      } else {
+                        setCameraSource('webcam');
+                        startWebcam();
+                      }
+                    }}
+                    className="text-[10px] font-mono border rounded-full px-2.5 py-0.5 bg-[#9764E9]/15 border-[#9764E9]/30 text-purple-300 hover:bg-[#9764E9]/30 transition-all cursor-pointer"
+                    title="Toggle between Laptop Webcam and ESP32 Stream"
+                  >
+                    {cameraSource === 'webcam' ? 'Switch to ESP32' : 'Switch to Webcam'}
+                  </button>
+
+                  <button
+                    onClick={() => setShowStreamSettings((v) => !v)}
+                    className={`p-1 rounded-full border transition-colors cursor-pointer ${
+                      showStreamSettings
+                        ? 'bg-purple-600/30 border-purple-400 text-purple-200'
+                        : 'border-slate-700/60 bg-slate-900/40 text-slate-400 hover:text-purple-300 hover:border-purple-400/40'
+                    }`}
+                    title="Stream IP Configuration & Dynamic Network Presets"
+                  >
+                    <Sliders className="w-3.5 h-3.5" />
+                  </button>
+
                   <span className={`text-[11px] font-mono border rounded-full px-3 py-0.5 ${theme.badge}`}>
                     {cameraSource === 'webcam' ? 'Webcam PnP' : 'OV5640'}
                   </span>
                 </div>
               </div>
 
+              {/* Stream Settings Drawer (Dropdown Overlay) */}
+              {showStreamSettings && (
+                <div className="my-2 p-3.5 rounded-2xl bg-slate-950/95 border border-purple-500/30 text-xs shadow-xl backdrop-blur-md z-20 space-y-2.5 animate-in fade-in duration-200">
+                  <div className="flex items-center justify-between pb-1.5 border-b border-slate-800">
+                    <span className="font-medium text-slate-200 flex items-center gap-1.5">
+                      <Network className="w-3.5 h-3.5 text-purple-400" />
+                      Camera Stream Endpoint
+                    </span>
+                    <button
+                      onClick={() => setShowStreamSettings(false)}
+                      className="text-[10px] text-slate-400 hover:text-white cursor-pointer"
+                    >
+                      ✕ Close
+                    </button>
+                  </div>
+
+                  <p className="text-[11px] text-slate-400">
+                    Moving locations changes Wi-Fi IP. Select a preset or enter the IP:
+                  </p>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+                    <button
+                      onClick={() => {
+                        const url = 'http://tegar-cam.local:81/stream';
+                        setCustomStreamUrl(url);
+                        try { localStorage.setItem('tegar_custom_stream_url', url); } catch {}
+                        setEspCamError(false);
+                        setStreamKey(Date.now());
+                        setCameraSource('stream');
+                      }}
+                      className="p-2 rounded-xl text-left bg-purple-950/30 border border-purple-800/40 hover:bg-purple-900/40 transition-colors cursor-pointer"
+                    >
+                      <div className="font-semibold text-purple-300 text-[11px]">mDNS (Recommended)</div>
+                      <div className="font-mono text-[9px] text-slate-400 truncate">tegar-cam.local:81/stream</div>
+                    </button>
+
+                    <button
+                      onClick={() => {
+                        const url = 'http://192.168.4.1:81/stream';
+                        setCustomStreamUrl(url);
+                        try { localStorage.setItem('tegar_custom_stream_url', url); } catch {}
+                        setEspCamError(false);
+                        setStreamKey(Date.now());
+                        setCameraSource('stream');
+                      }}
+                      className="p-2 rounded-xl text-left bg-cyan-950/30 border border-cyan-800/40 hover:bg-cyan-900/40 transition-colors cursor-pointer"
+                    >
+                      <div className="font-semibold text-cyan-300 text-[11px]">SoftAP Hotspot</div>
+                      <div className="font-mono text-[9px] text-slate-400 truncate">192.168.4.1:81/stream</div>
+                    </button>
+                  </div>
+
+                  {espCamIp && (
+                    <button
+                      onClick={() => {
+                        const url = `http://${espCamIp}:81/stream`;
+                        setCustomStreamUrl(url);
+                        try { localStorage.setItem('tegar_custom_stream_url', url); } catch {}
+                        setEspCamError(false);
+                        setStreamKey(Date.now());
+                        setCameraSource('stream');
+                      }}
+                      className="w-full p-1.5 rounded-xl text-left bg-slate-900 border border-slate-700/60 hover:bg-slate-800 transition-colors flex items-center justify-between text-[10px] cursor-pointer"
+                    >
+                      <span className="text-slate-300">USB Auto-Detected:</span>
+                      <span className="font-mono text-purple-300">http://{espCamIp}:81/stream</span>
+                    </button>
+                  )}
+
+                  <div className="flex items-center gap-1.5 pt-1">
+                    <input
+                      type="text"
+                      placeholder="e.g. 192.168.1.100 or full URL"
+                      value={manualIpInput}
+                      onChange={(e) => setManualIpInput(e.target.value)}
+                      className="flex-1 bg-slate-900/80 border border-slate-700 rounded-lg px-2.5 py-1 text-[11px] font-mono text-slate-200 focus:outline-none focus:border-purple-400"
+                    />
+                    <button
+                      onClick={() => {
+                        let target = manualIpInput.trim();
+                        if (!target) return;
+                        if (!target.startsWith('http://') && !target.startsWith('https://')) {
+                          if (!target.includes(':')) {
+                            target = `http://${target}:81/stream`;
+                          } else {
+                            target = `http://${target}`;
+                          }
+                        }
+                        setCustomStreamUrl(target);
+                        try { localStorage.setItem('tegar_custom_stream_url', target); } catch {}
+                        setEspCamError(false);
+                        setStreamKey(Date.now());
+                        setCameraSource('stream');
+                        setShowStreamSettings(false);
+                      }}
+                      className="px-3 py-1 bg-purple-600 hover:bg-purple-500 text-white rounded-lg text-[11px] font-medium transition-colors cursor-pointer"
+                    >
+                      Apply
+                    </button>
+                  </div>
+                </div>
+              )}
+
               {/* Viewport: Full-Frame Video Stream (Clean & Minimalist) */}
               <div className={`w-full flex-1 min-h-[220px] rounded-2xl border ${theme.innerFeed} relative overflow-hidden flex items-center justify-center my-3.5 bg-black`}>
                 {cameraSource === 'webcam' ? (
                   <>
-                    <video
-                      ref={videoRef}
-                      autoPlay
-                      playsInline
-                      muted
-                      className={`w-full h-full object-cover transition-opacity duration-300 ${
-                        webcamActive ? 'opacity-100' : 'opacity-0 absolute pointer-events-none'
-                      }`}
-                    />
+                    <div className="relative w-full h-full flex items-center justify-center overflow-hidden">
+                      <video
+                        ref={videoRef}
+                        autoPlay
+                        playsInline
+                        muted
+                        className={`w-full h-full object-cover transition-opacity duration-300 ${
+                          webcamActive ? 'opacity-100' : 'opacity-0 absolute pointer-events-none'
+                        }`}
+                      />
+                      <canvas
+                        ref={poseCanvasRef}
+                        className={`absolute inset-0 w-full h-full object-cover pointer-events-none transition-opacity duration-300 ${
+                          webcamActive ? 'opacity-100' : 'opacity-0'
+                        }`}
+                      />
+                    </div>
 
                     {!webcamActive && (
-                      <div className="absolute inset-0 flex flex-col items-center justify-center p-4 text-center bg-black/90 select-none">
+                      <div className="absolute inset-0 flex flex-col items-center justify-center p-4 text-center bg-black/90 select-none z-10">
                         <Camera className="w-8 h-8 text-slate-500 mb-2" />
                         <p className="text-xs text-slate-200 font-medium">PnP Camera Standby</p>
                         <p className="text-[10px] text-slate-400 mt-1 max-w-[220px]">
-                          {webcamError || 'Start camera for real-time AI MediaPipe posture analysis without needing a mobile hotspot.'}
+                          {webcamError || 'Start camera for real-time AI MediaPipe posture analysis without needing an external mobile hotspot.'}
                         </p>
                         <button
                           onClick={startWebcam}
@@ -1422,13 +1703,17 @@ export default function TelemetryDashboard({ onNavigateTab }) {
                           onClick={() => setCameraSource('stream')}
                           className="mt-2.5 text-[10px] text-slate-500 hover:text-slate-300 transition-colors underline cursor-pointer"
                         >
-                          Switch to ESP32-S3 Stream (IP)
+                          Switch to ESP32-S3 Stream (IP / mDNS)
                         </button>
                       </div>
                     )}
 
                     {webcamActive && (
-                      <div className="absolute top-2.5 right-2.5 flex items-center gap-1.5">
+                      <div className="absolute top-2.5 right-2.5 flex items-center gap-1.5 z-10">
+                        <span className="px-2 py-0.5 rounded-full text-[9px] font-mono bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 flex items-center gap-1">
+                          <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
+                          AI Pose Active
+                        </span>
                         <button
                           onClick={stopWebcam}
                           title="Stop Camera"
@@ -1442,7 +1727,7 @@ export default function TelemetryDashboard({ onNavigateTab }) {
                 ) : (
                   <>
                     <img
-                      src={customStreamUrl || (espCamIp ? `http://${espCamIp}:81/stream` : `http://127.0.0.1:8000/api/vision/stream?mode=${streamMode}&t=${streamKey}`)}
+                      src={activeStreamUrl}
                       alt="AI MediaPipe Pose Stream"
                       className="w-full h-full object-cover"
                       onError={() => setEspCamError(true)}
@@ -1450,23 +1735,45 @@ export default function TelemetryDashboard({ onNavigateTab }) {
                     />
 
                     {espCamError && (
-                      <div className="absolute inset-0 flex flex-col items-center justify-center p-4 text-center bg-black/85 backdrop-blur-sm select-none">
+                      <div className="absolute inset-0 flex flex-col items-center justify-center p-4 text-center bg-black/85 backdrop-blur-sm select-none z-10">
                         <Video className="w-8 h-8 text-slate-600 mb-2" />
-                        <p className="text-xs text-slate-300 font-medium">ESP32-S3-CAM Standby</p>
-                        <p className="text-[10px] text-slate-500 mt-1 max-w-[230px]">
-                          Local HTTP stream is blocked on HTTPS Vercel, or ESP32 node is offline.
+                        <p className="text-xs text-slate-300 font-medium">ESP32-S3-CAM Unreachable</p>
+                        <p className="text-[10px] text-slate-500 mt-1 max-w-[240px]">
+                          Dynamic IP changed or local HTTP stream blocked on HTTPS.
                         </p>
-                        <div className="flex items-center gap-2 mt-3">
+                        <div className="flex flex-wrap items-center justify-center gap-1.5 mt-3">
                           <button
-                            onClick={() => { setEspCamError(false); setStreamKey(Date.now()); }}
-                            className="px-3 py-1 rounded-full text-[10px] font-mono bg-[#9764E9]/20 border border-[#9764E9]/40 text-purple-300 hover:bg-[#9764E9]/40 transition-colors cursor-pointer"
+                            onClick={() => {
+                              const url = 'http://tegar-cam.local:81/stream';
+                              setCustomStreamUrl(url);
+                              try { localStorage.setItem('tegar_custom_stream_url', url); } catch {}
+                              setEspCamError(false);
+                              setStreamKey(Date.now());
+                            }}
+                            className="px-2.5 py-1 rounded-full text-[10px] font-mono bg-[#9764E9]/20 border border-[#9764E9]/40 text-purple-300 hover:bg-[#9764E9]/40 transition-colors cursor-pointer"
                           >
-                            Reconnect
+                            Try mDNS
                           </button>
                           <button
-                            onClick={() => { setCameraSource('webcam'); startWebcam(); }}
-                            className="px-3 py-1 rounded-full text-[10px] font-mono bg-gradient-to-r from-[#28293F] to-[#9764E9] text-white border border-purple-400/40 transition-colors cursor-pointer"
+                            onClick={() => {
+                              const url = 'http://192.168.4.1:81/stream';
+                              setCustomStreamUrl(url);
+                              try { localStorage.setItem('tegar_custom_stream_url', url); } catch {}
+                              setEspCamError(false);
+                              setStreamKey(Date.now());
+                            }}
+                            className="px-2.5 py-1 rounded-full text-[10px] font-mono bg-cyan-950/50 border border-cyan-800/40 text-cyan-300 hover:bg-cyan-900/40 transition-colors cursor-pointer"
                           >
+                            Try SoftAP
+                          </button>
+                          <button
+                            onClick={() => {
+                              setCameraSource('webcam');
+                              startWebcam();
+                            }}
+                            className="px-3 py-1 rounded-full text-[10px] font-mono bg-gradient-to-r from-[#28293F] to-[#9764E9] text-white border border-purple-400/40 transition-colors cursor-pointer flex items-center gap-1 shadow-md shadow-[#9764E9]/30"
+                          >
+                            <Camera className="w-3 h-3" />
                             Use PnP Webcam
                           </button>
                         </div>
@@ -1480,7 +1787,7 @@ export default function TelemetryDashboard({ onNavigateTab }) {
               <div className="flex justify-between items-center text-[11px] text-slate-400 font-mono">
                 <span>
                   {cameraSource === 'webcam'
-                    ? (webcamActive ? '30 FPS' : '0 FPS (Standby)')
+                    ? (webcamActive ? `${webcamFps} FPS` : '0 FPS (Standby)')
                     : (aiFps > 0 ? `${aiFps.toFixed(0)} FPS` : (espCamError ? '0 FPS' : '30 FPS'))}
                 </span>
                 <span>

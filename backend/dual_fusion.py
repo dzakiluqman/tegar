@@ -324,9 +324,10 @@ class DualDataFusionEngine:
             else:
                 cal_dist = max(0.0, round(raw_distance - self.calibration.get("distance_offset", 0.0), 1))
         if raw_pitch is not None:
-            cal_pitch = round(raw_pitch - self.calibration.get("pitch_offset", 0.0), 1)
-            if cal_pitch < 0:
-                cal_pitch = 0.0
+            # Gonzalez et al. (MDPI Sensors 2022): Biomechanical relative deviation
+            # Delta_theta = |theta - theta_baseline|
+            pitch_offset = self.calibration.get("pitch_offset", 0.0)
+            cal_pitch = round(abs(raw_pitch - pitch_offset), 1)
         return cal_dist, cal_pitch
 
     def ingest_esp12e(self, payload: Dict[str, Any], port: str):
