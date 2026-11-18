@@ -126,6 +126,10 @@ void readMPU(float &outPitch, float &outRoll) {
     // Upright posture: az ~ 0, |ay| ~ 1g -> atan2(0, 1g) = 0.0 deg (SAFE)
     // Forward slouching: az increases, ay decreases -> rawPitch increases smoothly
     float rawPitch = atan2((float)az, (float)abs(ay)) * 180.0 / M_PI;
+    // Normalize if board is mounted horizontally (az ~ 1g upright) so upright is near 0.0 deg
+    if (rawPitch > 45.0f) {
+      rawPitch = abs(90.0f - rawPitch);
+    }
     // Roll: Lateral side tilt angle (degrees)
     float rawRoll  = atan2(x, sqrt(y * y + z * z)) * 180.0 / M_PI;
 

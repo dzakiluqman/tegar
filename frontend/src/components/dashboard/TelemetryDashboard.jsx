@@ -907,6 +907,14 @@ export default function TelemetryDashboard({ onNavigateTab }) {
     };
   }, [ensureSessionActive, processTelemetryPacket]);
 
+  // Two-way Web Serial actuator synchronization
+  // Whenever postureStatus updates (e.g. from AI camera or backend fusion), sync to ESP32-S3
+  useEffect(() => {
+    if (webSerialDriver && webSerialDriver.isConnected && postureStatus && postureStatus !== 'STANDBY') {
+      webSerialDriver.sendCommand(`STATUS:${postureStatus}`);
+    }
+  }, [postureStatus]);
+
   // Connect to Real-Time WebSocket Telemetry Broker
   useEffect(() => {
     const isLocal = window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1';

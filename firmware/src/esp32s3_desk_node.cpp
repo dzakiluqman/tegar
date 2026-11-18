@@ -30,6 +30,7 @@
 #include <ArduinoJson.h>
 #include "soc/soc.h"
 #include "soc/rtc_cntl_reg.h"
+#include "driver/gpio.h"
 
 // Completely override ESP-IDF brownout initialization
 // This prevents brownout.c.obj from libesp_hw_support.a from ever being linked,
@@ -51,10 +52,24 @@ typedef struct __attribute__((packed)) {
   uint32_t ts;
 } EspNowSpinePacket;
 
+volatile float rawRemotePitch = 0.0;
+volatile float baseRemotePitch = 0.0;
+volatile bool isRemotePitchCalibrated = false;
 volatile float remotePitch = 0.0;
 volatile float remoteRoll = 0.0;
 volatile unsigned long lastEsp12eRx = 0;
 volatile bool esp12eOnline = false;
+
+inline float getEffectiveRemotePitch() {
+  if (isRemotePitchCalibrated) {
+    return abs(rawRemotePitch - baseRemotePitch);
+  }
+  // Upright normalization: if raw reading is horizontal (~70-90 deg when upright), normalize to ~0 deg
+  if (rawRemotePitch > 45.0f) {
+    return abs(90.0f - rawRemotePitch);
+  }
+  return abs(rawRemotePitch);
+}
 
 #if defined(ESP_ARDUINO_VERSION_MAJOR) && (ESP_ARDUINO_VERSION_MAJOR >= 3)
 void onEspNowRecv(const esp_now_recv_info_t *recv_info, const uint8_t *incomingData, int len) {
@@ -64,8 +79,9 @@ void onEspNowRecv(const uint8_t *mac, const uint8_t *incomingData, int len) {
   if (len == sizeof(EspNowSpinePacket)) {
     EspNowSpinePacket pkt;
     memcpy(&pkt, incomingData, sizeof(pkt));
-    remotePitch = pkt.pitch;
+    rawRemotePitch = pkt.pitch;
     remoteRoll = pkt.roll;
+    remotePitch = getEffectiveRemotePitch();
     lastEsp12eRx = millis();
     esp12eOnline = true;
   }
@@ -138,19 +154,33 @@ inline uint8_t getLedVal(uint8_t req) {
 }
 
 inline void setRedLed(uint8_t state) {
-  digitalWrite(PIN_LED_RED_L, getLedVal(state));
-  digitalWrite(PIN_LED_RED_R, getLedVal(state));
+  uint8_t val = getLedVal(state);
+  int lvl = (val == HIGH) ? 1 : 0;
+  digitalWrite(PIN_LED_RED_L, val);
+  digitalWrite(PIN_LED_RED_R, val);
+  gpio_set_level((gpio_num_t)PIN_LED_RED_L, lvl);
+  gpio_set_level((gpio_num_t)PIN_LED_RED_R, lvl);
 }
 
 inline void setYelLed(uint8_t state) {
+  uint8_t val = getLedVal(state);
+  int lvl = (val == HIGH) ? 1 : 0;
+  // Ensure GPIO 39 and GPIO 2 are driven via both Arduino HAL & low-level IDF GPIO matrix
+  gpio_set_level(GPIO_NUM_39, lvl);
+  gpio_set_level(GPIO_NUM_2, lvl);
   for (int i = 0; i < NUM_YEL_PINS; i++) {
-    digitalWrite(YEL_PINS[i], getLedVal(state));
+    digitalWrite(YEL_PINS[i], val);
+    gpio_set_level((gpio_num_t)YEL_PINS[i], lvl);
   }
 }
 
 inline void setGreenLed(uint8_t state) {
-  digitalWrite(PIN_LED_GRN_L, getLedVal(state));
-  digitalWrite(PIN_LED_GRN_R, getLedVal(state));
+  uint8_t val = getLedVal(state);
+  int lvl = (val == HIGH) ? 1 : 0;
+  digitalWrite(PIN_LED_GRN_L, val);
+  digitalWrite(PIN_LED_GRN_R, val);
+  gpio_set_level((gpio_num_t)PIN_LED_GRN_L, lvl);
+  gpio_set_level((gpio_num_t)PIN_LED_GRN_R, lvl);
 }
 
 // Multi-pin buzzer mirroring (Dedicated buzzer pins: GPIO 47, 21, 14)
@@ -468,7 +498,7 @@ void runActuatorDiagnostic() {
   setRedLed(LOW);
   setYelLed(HIGH);
   setGreenLed(LOW);
-  delay(600);
+  delay(800);
 
   Serial.println("[ESP32S3] 3/3 GREEN LED (Option B: GPIO 40 | Option A: GPIO 3) ON...");
   setRedLed(LOW);
@@ -492,6 +522,8 @@ void processIncomingCommands() {
         currentStatus = cmdBuffer.substring(7);
         currentStatus.toUpperCase();
       } else if (cmdBuffer.equalsIgnoreCase("CMD:CALIBRATE") || cmdBuffer.equalsIgnoreCase("CALIBRATE")) {
+        baseRemotePitch = rawRemotePitch;
+        isRemotePitchCalibrated = true;
         remotePitch = 0.0;
         setBuzzerState(false);
         if (filteredDistance > 3.0f && filteredDistance < 250.0f) {
@@ -504,7 +536,7 @@ void processIncomingCommands() {
         calibrationGraceUntil = millis() + 3000;
         currentStatus = "AMAN";
         updateActuators("AMAN");
-        Serial.println("[ESP32S3] Calibration baseline zeroed. Buzzer silenced, 3-sec grace period active.");
+        Serial.printf("[ESP32S3] Calibration Tare Active: Pitch baseline=%.1f deg, Distance baseline=%.1f cm. Buzzer silenced, 3-sec grace active.\n", baseRemotePitch, baseDistance);
       } else if (cmdBuffer.equalsIgnoreCase("CMD:MUTE") || cmdBuffer.equalsIgnoreCase("CMD:MUTE=1") || cmdBuffer.equalsIgnoreCase("CMD:BUZZER=0")) {
         isBuzzerMuted = true;
         setBuzzerState(false);
@@ -622,29 +654,48 @@ void setup() {
   pinMode(PIN_ECHO, INPUT);
 
   // Actuator Pins (Dual-Header Traffic Light LEDs & Buzzer)
+  // Explicitly release GPIO 39 from JTAG MTCK and GPIO 2 from strapping matrix
+  gpio_reset_pin((gpio_num_t)PIN_LED_RED_L);
+  gpio_set_direction((gpio_num_t)PIN_LED_RED_L, GPIO_MODE_OUTPUT);
+  pinMode(PIN_LED_RED_L, OUTPUT);
+
+  gpio_reset_pin((gpio_num_t)PIN_LED_RED_R);
+  gpio_set_direction((gpio_num_t)PIN_LED_RED_R, GPIO_MODE_OUTPUT);
+  pinMode(PIN_LED_RED_R, OUTPUT);
+
+  gpio_reset_pin(GPIO_NUM_39);
+  gpio_set_direction(GPIO_NUM_39, GPIO_MODE_OUTPUT);
+  gpio_reset_pin(GPIO_NUM_2);
+  gpio_set_direction(GPIO_NUM_2, GPIO_MODE_OUTPUT);
+  for (int i = 0; i < NUM_YEL_PINS; i++) {
+    gpio_reset_pin((gpio_num_t)YEL_PINS[i]);
+    gpio_set_direction((gpio_num_t)YEL_PINS[i], GPIO_MODE_OUTPUT);
+    pinMode(YEL_PINS[i], OUTPUT);
+  }
+
+  gpio_reset_pin((gpio_num_t)PIN_LED_GRN_L);
+  gpio_set_direction((gpio_num_t)PIN_LED_GRN_L, GPIO_MODE_OUTPUT);
+  pinMode(PIN_LED_GRN_L, OUTPUT);
+
+  gpio_reset_pin((gpio_num_t)PIN_LED_GRN_R);
+  gpio_set_direction((gpio_num_t)PIN_LED_GRN_R, GPIO_MODE_OUTPUT);
+  pinMode(PIN_LED_GRN_R, OUTPUT);
+
   setRedLed(LOW);
   setYelLed(LOW);
   setGreenLed(LOW);
   setBuzzerState(false);
-  pinMode(PIN_LED_RED_L, OUTPUT);
-  pinMode(PIN_LED_RED_R, OUTPUT);
-  for (int i = 0; i < NUM_YEL_PINS; i++) {
-    pinMode(YEL_PINS[i], OUTPUT);
-  }
-  pinMode(PIN_LED_GRN_L, OUTPUT);
-  pinMode(PIN_LED_GRN_R, OUTPUT);
-  setBuzzerState(false);
 
   // Power-On Self-Test (POST): Visual Confirmation
   Serial.println("[ESP32S3] *** POWER-ON SELF-TEST: TRAFFIC LIGHT ***");
-  Serial.println("[ESP32S3] [POST 1/3] RED LED (GPIO 1) ON...");
+  Serial.println("[ESP32S3] [POST 1/3] RED LED (GPIO 38 & 1) ON...");
   setRedLed(HIGH);
-  delay(200);
+  delay(300);
   setRedLed(LOW);
 
-  Serial.println("[ESP32S3] [POST 2/3] YELLOW LED (GPIO 2) ON...");
+  Serial.println("[ESP32S3] [POST 2/3] YELLOW LED (GPIO 39 & 2) ON...");
   setYelLed(HIGH);
-  delay(200);
+  delay(500); // 500ms extended for visible boot confirmation
   setYelLed(LOW);
 
   Serial.println("[ESP32S3] [POST 3/3] GREEN LED (GPIO 40 & 3) ON...");
@@ -729,6 +780,9 @@ void loop() {
     }
     float dist = cachedDist;
     bool esp12eLive = (now - lastEsp12eRx < 3000) && (lastEsp12eRx > 0);
+    if (esp12eLive) {
+      remotePitch = getEffectiveRemotePitch();
+    }
     float chipTemp = temperatureRead();
 
     // Local Autonomous Safety Priority (Synced with Frontend & Calibration Tare):
@@ -771,6 +825,7 @@ void loop() {
     doc["distance"]      = serialized(String(dist, 1));
     if (esp12eLive) {
       doc["pitch"]       = serialized(String(remotePitch, 1));
+      doc["raw_pitch"]   = serialized(String(rawRemotePitch, 1));
       doc["roll"]        = serialized(String(remoteRoll, 1));
     }
     doc["esp12e_online"] = esp12eLive;
