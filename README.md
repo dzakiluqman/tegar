@@ -1,198 +1,230 @@
-# 🌐 TEGAR IoT - Realtime Posture & Ergonomics Telemetry Monitoring System
+# 🌐 TEGAR — Teknologi Ergonomi Anti Rungkuk
 
-Sistem pemantauan telemetri ergonomi berbasis IoT industri untuk mendeteksi jarak duduk dan sudut kemiringan postur tubuh (*pitch angle*) secara *real-time* dengan visualisasi dashboard modern berstandar enterprise.
-
----
-
-## 🏛️ Arsitektur Sistem (Dual-Node Configuration)
-
-```
-┌─────────────────────────────────┐       ┌─────────────────────────────────┐
-│     Node 1: ESP-12E (Punggung)  │       │   Node 2: ESP32-S3-CAM (Meja)   │
-│  - MPU-6050 6-Axis IMU (I2C)    │       │  - HC-SR04 Ultrasonic Sonar    │
-│  - Baca Pitch Kemiringan Tubuh  │       │  - OV2640 / OV3660 AI Vision    │
-│                                 │       │  - Traffic Light LEDs (R/Y/G)   │
-│                                 │       │  - Active Buzzer Alarm          │
-└────────────────┬────────────────┘       └────────────────┬────────────────┘
-                 │ USB Serial 115200 Baud                  │ USB Serial 115200 Baud
-                 └───────────────────┬─────────────────────┘
-                                     ▼
-                     ┌───────────────────────────────┐
-                     │     TEGAR Data Fusion Engine  │
-                     │  - Asynchronous Dual Ingestion│
-                     │  - Timestamp Sync & Alignment │
-                     │  - Strict Zero Simulation     │
-                     └───────────────┬───────────────┘
-                                     │ WebSocket Telemetry Stream
-                                     ▼
-                     ┌───────────────────────────────┐
-                     │    FastAPI Gateway Broker     │
-                     │  - Port 8000 / Dynamic PnP    │
-                     │  - REST APIs & Supabase Sync  │
-                     └───────────────┬───────────────┘
-                                     │ WebSocket Realtime Packet
-                                     ▼
-                     ┌───────────────────────────────┐
-                     │   React Web SaaS Dashboard    │
-                     │  - Port 5173 / Vite + Tailwind│
-                     │  - 6 Modular Cards & Insights │
-                     └───────────────────────────────┘
-```
+> **Tugas Mata Kuliah Teknologi Sistem Terintegrasi — Optimasi Performa Sistem Terintegrasi**  
+> **Kelompok 4:**
+> - **Kartika Salsabila**
+> - **Dzakii Luqman Faid**
 
 ---
 
-## 🔌 Skema Pinout Hardware (Dual-MCU System)
+## 1. Identitas Proyek & Arsitektur Sistem
 
-### 1. Node 1: ESP-12E (Dipasang di Punggung / Wearable Back Node)
-| Komponen | Pin Sensor / Modul | Pin NodeMCU | GPIO ESP8266 | Fungsi |
+**TEGAR (Teknologi Ergonomi Anti Rungkuk)** adalah sistem pemantauan postur duduk berbasis IoT *real-time* yang menggabungkan sensor wearable, sensor ultrasonik meja, visi komputer (**MediaPipe Pose**), aktuator peringatan fisik (LED lalu lintas & active buzzer), layanan backend **FastAPI**, basis data cloud **Supabase (`tegar-db`)**, serta dasbor web **React + Vite (`tegar.space`)**.
+
+### Ringkasan Arsitektur Terintegrasi
+
+```text
+┌───────────────────────────────────────┐     ┌───────────────────────────────────────────┐
+│   Node 1: ESP-12E (Wearable Back)     │     │   Node 2: ESP32-S3-CAM (Desk Gateway)     │
+│ - MPU-6050 6-Axis IMU (I2C D2/D1)     │     │ - HC-SR04 Ultrasonic (Trig 41 / Echo 42)  │
+│ - Mengukur sudut kemiringan (Pitch)   │     │ - Kamera OV3660 / OV2640 (MJPEG :81)      │
+│ - Wi-Fi UDP (:8888) / USB Serial      │     │ - Traffic Light LED & Active Buzzer       │
+└──────────────────┬────────────────────┘     └────────────────────┬──────────────────────┘
+                   │                                               │
+                   └───────────────────────┬───────────────────────┘
+                                           ▼
+                   ┌───────────────────────────────────────────────┐
+                   │     Backend FastAPI & Data Fusion Engine      │
+                   │ - backend/main.py, dual_fusion.py, bridge.py  │
+                   │ - MediaPipe Pose (backend/vision_pipeline.py) │
+                   │ - TelemetryBatchBuffer & PostureStabilizer    │
+                   └───────────────┬───────────────┬───────────────┘
+                                   │               │
+         WebSocket / REST (GZip)   │               │ Batched & Throttled I/O
+                                   ▼               ▼
+                   ┌───────────────────────┐   ┌───────────────────────────────┐
+                   │ Dasbor Web tegar.space│◄─►│   Supabase Cloud (tegar-db)   │
+                   │ - React 19 + Vite 8   │   │ - profiles, devices, sessions │
+                   │ - Web Serial & Webcam │   │ - telemetry_logs, audit_logs  │
+                   │   MediaPipe Pose      │   │ - ai_analytics_summary        │
+                   └───────────────────────┘   └───────────────────────────────┘
+```
+
+### Ambang Batas Ergonomi (`backend/dual_fusion.py`)
+
+| Status | Jarak (`HC-SR04`) | Pitch (`MPU-6050`) | Leher / Pose (`MediaPipe`) | Indikator LED & Buzzer |
 | :--- | :--- | :--- | :--- | :--- |
-| **MPU-6050** | `SDA` | **D2** | **GPIO4** | I2C Data line (Akselerometer/Gyro) |
-| **MPU-6050** | `SCL` | **D1** | **GPIO5** | I2C Clock (Fast Mode 400kHz) |
-| **MPU-6050** | `VCC` & `GND` | **3V3** & **GND** | - | Catu daya sensor (3.3V) |
-
-### 2. Node 2: ESP32-S3-CAM (Dipasang di Meja / Dekat Layar / Desk Gateway)
-| Komponen | Pin Modul / Aktuator | Pin ESP32-S3 | Fungsi |
-| :--- | :--- | :--- | :--- |
-| **HC-SR04** | `TRIG` | **GPIO 41** | Trigger pulsa ultrasonik ToF |
-| **HC-SR04** | `ECHO` | **GPIO 42** | Menerima pantulan pulsa sonar |
-| **Traffic Light** | `RED` (Merah) | **GPIO 1** | Indikator visual status **BAHAYA** |
-| **Traffic Light** | `YEL` (Kuning) | **GPIO 2** | Indikator visual status **WASPADA** |
-| **Traffic Light** | `GRN` (Hijau) | **GPIO 3** | Indikator visual status **AMAN** |
-| **Buzzer Aktif** | `Control Pin (I/O)` | **GPIO 47** | Alarm audio peringatan ergonomi |
-| **Kamera On-Board** | `DVP Pins` | **GPIO 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 15, 16, 17, 18** | OV2640 / OV3660 Visual Pose Tracking (Dedicated Bus) |
-| **Power Supply** | `VCC` & `GND` | **5V / 3V3** & **GND** | Daya sensor sonar & aktuator |
+| **AMAN** | `> 45.0 cm` | `<= 10.0°` | `<= 12.0°` & tidak membungkuk | LED Hijau aktif, Buzzer mati |
+| **WASPADA** | `25.0 – 45.0 cm` | `10.1° – 25.0°` | `12.1° – 25.0°` | LED Kuning aktif, Beep berkala |
+| **BAHAYA** | `< 25.0 cm` | `> 25.0°` | `> 25.0°` atau `is_slouching` | LED Merah aktif, Alarm Buzzer aktif |
+| **STANDBY** | Tidak terbaca / `< 0` | Tidak terbaca | Tidak ada pembacaan | Standby (Mode Zero-Simulation) |
 
 ---
 
-## 📦 Instalasi Dependensi Awal (First Time Setup)
+## 2. Struktur Branch & Riwayat Optimasi
 
-Sebelum menjalankan sistem untuk pertama kali setelah clone:
+Repositori ini memisahkan kondisi kode sebelum dan sesudah optimasi ke dalam dua branch utama agar pengujian perbandingan (**A/B Benchmark**) dapat direproduksi secara adil:
 
-```bash
-# 1. Setup Backend Python
+| Branch | Peran | Deskripsi |
+| :--- | :--- | :--- |
+| **`baseline`** | Titik awal (*before optimization*) | Menyimpan kondisi kode awal yang bersih sebelum dilakukan optimasi performa, tanpa modifikasi logika optimasi. |
+| **`optimized`** | Kode hasil optimasi (*after optimization*) | Bercabang dari `baseline`, berisi perbaikan bottleneck terstruktur per kategori (Telemetri/Supabase, Pemrosesan & Aliran Data, Frontend Dasbor), suite benchmark, serta dokumentasi. |
+
+### Bottleneck yang Ditemukan & Implementasi Optimasi (`optimized`)
+
+#### A. Pengiriman & Penyimpanan Telemetri ke Supabase (`tegar-db`)
+| Bottleneck (`baseline`) | Optimasi Diterapkan (`optimized`) | Lokasi File |
+| :--- | :--- | :--- |
+| Pemanggilan `supabase_client.table(...).execute()` dilakukan secara **sinkron & blocking** di dalam endpoint `async def` (`/api/sessions/start`, `/api/sessions/close`, `/api/telemetry/calibrate`, `/api/insights/prediction`) sehingga memblokir *event loop* FastAPI saat beban konkuren. | Seluruh operasi Supabase I/O dipindahkan ke `asyncio.to_thread(...)` agar *event loop* tetap responsif menangani WebSocket dan request paralel. | [backend/main.py](backend/main.py) |
+| `POST /api/telemetry/log-batch` dan `supabase_batch_sync_loop` tetap mengirim `INSERT` berulang meski nilai sensor stabil (dan berisiko `TypeError` saat nilai `None` di mode parsial). | Penambahan **`TelemetryBatchBuffer`** dengan *connection reuse*, window batching (`5s`), deduplikasi pembacaan stabil (`|Δdist| < 1.0 cm`, `|Δpitch| < 0.8°`) dalam *heartbeat* `15s`, *immediate flush* saat status berubah, serta guard `None`. | [backend/main.py](backend/main.py), [frontend/src/lib/supabase.js](frontend/src/lib/supabase.js) |
+| `GET /api/insights/prediction` menjalankan `SELECT *` + upsert `ai_analytics_summary` di setiap request; `createMonitoringSession` di frontend juga memicu request ganda ke `/api/sessions/start`. | Penambahan TTL cache (`30s` di backend, `15s` di frontend), *column projection* (`select('distance,pitch,postur_status,ai_fps,created_at')`), pembatasan `.limit(2000)`, serta throttling upsert per user (`60s`) dan penghapusan insert sesi ganda. | [backend/main.py](backend/main.py), [backend/ml_predictor.py](backend/ml_predictor.py), [frontend/src/lib/supabase.js](frontend/src/lib/supabase.js) |
+
+#### B. Pemrosesan & Aliran Data Real-Time
+| Bottleneck (`baseline`) | Optimasi Diterapkan (`optimized`) | Lokasi File |
+| :--- | :--- | :--- |
+| `pnp_hardware_watcher_loop` melakukan `sleep(0.01)` dan menyiarkan snapshot WebSocket hingga **100 Hz**, bahkan ketika tidak ada frame baru yang masuk dari serial/UDP/vision. | Pelacakan `ingest_seq` pada `DualDataFusionEngine` + rate-limiter broadcast maks `~20 Hz` (`50ms`), dengan *instant bypass* saat terjadi transisi status ergonomi. | [backend/dual_fusion.py](backend/dual_fusion.py), [backend/main.py](backend/main.py) |
+| Noise sensor HC-SR04 / MPU-6050 di sekitar ambang batas (`25 cm`, `45 cm`, `10°`, `25°`) menyebabkan status `AMAN ↔ WASPADA ↔ BAHAYA` berkedip cepat, memicu buzzer & log audit berulang. | Penambahan **`PostureStatusStabilizer`** (histeresis deadband `±1.5 cm` / `±1.0°` dan jendela konfirmasi `250ms`) serta *cooldown* `3.0s` per tipe insiden audit. | [backend/dual_fusion.py](backend/dual_fusion.py), [backend/main.py](backend/main.py) |
+| `_render_worker` pada pipeline visi tetap menggambar kerangka OpenCV dan kompresi JPEG (`cv2.imencode`) pada 30 FPS meski tidak ada klien yang menonton `/api/vision/stream`. | Pelacakan `_active_stream_clients` pada `generate_mjpeg_stream`; melewati rendering & encoding JPEG saat tidak ada viewer aktif, serta melewati inferensi MediaPipe jika `_frame_seq` belum berubah. | [backend/vision_pipeline.py](backend/vision_pipeline.py) |
+| Endpoint REST belum mengaktifkan kompresi respons, `GET /api/devices` memanggil `scan_usb_ports()` secara sinkron setiap hit, dan React melakukan re-render setiap paket sensor masuk. | Aktivasi `GZipMiddleware(minimum_size=500)`, cache `scan_usb_ports()` selama `2.0s` + `asyncio.to_thread`, memoization `PitchGauge` & `DualSensorGraph` (`React.memo`), throttling UI telemetry `65ms`, dan guard probe `127.0.0.1:8000` saat berjalan di cloud. | [backend/main.py](backend/main.py), [frontend/src/components/dashboard/TelemetryDashboard.jsx](frontend/src/components/dashboard/TelemetryDashboard.jsx) |
+
+#### C. Performa Frontend / Dasbor Web (`tegar.space`)
+| Bottleneck (`baseline`) | Optimasi Diterapkan (`optimized`) | Dampak Terukur (Build Lokal) |
+| :--- | :--- | :--- |
+| `frontend/public/assets/auth-banner.jpg` berukuran **942,635 bytes** (~943 KB) dan `logo tegar background gradient.png` berukuran **33,814 bytes**. | Konversi & kompresi ke format WebP + JPEG/PNG teroptimasi via `<picture>`, disertai `width`, `height`, dan `decoding="async"` untuk mencegah CLS. | `auth-banner.webp`: **137,838 bytes** (-85.4%); `logo-tegar.webp`: **3,306 bytes** (-90.2%). |
+| `frontend/index.html` memuat skrip eksternal `@mediapipe/pose/pose.js` secara *eager* di halaman login dan memuat banyak bobot font Google Fonts (`Inter` + bobot `300/800/italic`) secara sinkron. | Menghapus `<script>` MediaPipe *eager* (sudah di-load dinamis saat kamera diaktifkan di `mediapipePose.js`), memangkas bobot font ke varian terpakai, serta memuat font secara *non-render-blocking*. | Mengurangi *unused JS* & mempercepat FCP/TBT pada load awal. |
+| Seluruh halaman (`AuthLayout`, `TelemetryDashboard`, `InsightsPage`, `DevicesPage`, `PreferencesPage`) digabung dalam satu chunk JS monolith **613.82 kB** (`gzip: 166.68 kB`). | Route-based code splitting (`React.lazy` + `Suspense`) di [App.jsx](frontend/src/App.jsx) dan vendor chunk splitting (`react-vendor`, `supabase-vendor`, `icons-vendor`) di [vite.config.js](frontend/vite.config.js) + header cache immutable di [vercel.json](vercel.json). | Chunk entry utama turun ke **28.05 kB** (`gzip: 10.02 kB`); `AuthLayout` **10.04 kB**; warning >500 kB hilang sepenuhnya. |
+
+---
+
+## 3. Panduan Instalasi & Menjalankan Aplikasi
+
+### Prasyarat
+- **Python 3.10+** (disarankan virtual environment di `backend/venv`)
+- **Node.js 20+** & **npm**
+- *(Opsional untuk pengujian)* **k6**, **Apache JMeter 5.6+**, dan **Google Chrome** / **Lighthouse CLI**
+
+### Konfigurasi Environment Variables
+
+Salin template environment dan isi dengan kredensial Anda sendiri (**jangan pernah commit file `.env`**):
+
+1. **Backend (`backend/.env` dari `backend/.env.example`):**
+   ```env
+   SUPABASE_URL=YOUR_SUPABASE_URL
+   SUPABASE_ANON_KEY=YOUR_SUPABASE_ANON_KEY
+   DATABASE_URL=postgresql://postgres:YOUR_PASSWORD@db.YOUR_PROJECT_REF.supabase.co:5432/postgres
+   SERIAL_PORT=COM3
+   BAUD_RATE=115200
+   WS_URL=ws://127.0.0.1:8000/ws/telemetry
+   ```
+
+2. **Frontend (`frontend/.env` dari `frontend/.env.example`):**
+   ```env
+   VITE_SUPABASE_URL=YOUR_SUPABASE_URL
+   VITE_SUPABASE_ANON_KEY=YOUR_SUPABASE_ANON_KEY
+   ```
+
+### Instalasi Dependensi
+
+```powershell
+# 1. Backend
 cd backend
 python -m venv venv
-# Windows:
 .\venv\Scripts\activate
-# Linux/macOS:
-# source venv/bin/activate
 pip install -r requirements.txt
-cp .env.example .env
+cd ..
 
-# 2. Setup Frontend React
-cd ../frontend
+# 2. Frontend
+cd frontend
 npm install
 cd ..
 ```
 
----
+### Menjalankan Aplikasi (Berlaku untuk `baseline` maupun `optimized`)
 
-## 🚀 SOP Penggunaan Harian (3 Langkah Cepat)
+Pilih branch yang ingin diuji (`git checkout baseline` atau `git checkout optimized`), lalu jalankan:
 
-Untuk menyalakan seluruh ekosistem TEGAR IoT secara instan setiap hari:
-
-### Langkah 1: Colokkan Kedua USB Mikrokontroler
-- Hubungkan **ESP-12E** (Node Punggung) ke port USB laptop/PC.
-- Hubungkan **ESP32-S3-CAM** (Node Meja) ke port USB laptop/PC.
-*(Sistem backend sudah dilengkapi fitur Plug-and-Play (PnP) otomatis yang mendeteksi port COM dan melakukan handshake data secara mandiri tanpa konfigurasi manual).*
-
-### Langkah 2: Jalankan 1-Klik Launcher
-Dobel klik file:
-```cmd
-start_all.bat
-```
-Skrip otomatis akan:
-1. **Memeriksa & Mengaktifkan Windows Mobile Hotspot** pada band **2.4 GHz** via PowerShell Runtime (`ensure_hotspot_24ghz.ps1`). *(Penting: ESP32-S3 hanya mendukung radio 2.4 GHz)*.
-2. **Menjalankan Backend FastAPI** di port `8000` dengan engine sinkronisasi telemetri dual-node murni (`DUAL_SYNCED`).
-3. **Menjalankan Frontend React (Vite)** di port `5173`.
-4. **Membuka browser otomatis** ke `http://localhost:5173`.
-
-### Langkah 3: Pantau Telemetri & Kamera di Dashboard
-- Dashboard akan langsung menampilkan status **DUAL SYNCED**, grafik telemetri jarak, kemiringan pitch, dan indikator ergonomi secara real-time.
-- Pada card **ESP32-S3 Video Vision Stream**:
-  - IP stream kamera otomatis terdeteksi (misal `http://192.168.137.xx:81/stream`).
-  - Klik tombol **"Tampilkan Video"** untuk melihat live feed video kamera OV2640 secara langsung.
-
----
-
-## 🛑 Cara Mematikan Sistem
-Dobel klik file:
-```cmd
-stop_all.bat
-```
-Seluruh proses background backend, frontend, dan node process akan dihentikan secara bersih (*graceful shutdown*).
-
----
-
-## 🛠️ Opsi Jalankan Manual via Terminal (Pengembangan/Debug)
-
-Jika Anda ingin menjalankan komponen secara terpisah untuk keperluan *debugging*:
-
-#### 1. Pastikan Mobile Hotspot 2.4 GHz Aktif
+**Terminal 1 — Backend FastAPI (Port `8000`):**
 ```powershell
-powershell -ExecutionPolicy Bypass -File .\ensure_hotspot_24ghz.ps1
-```
-
-#### 2. Terminal 1: Jalankan FastAPI Backend
-```bash
 cd backend
-.\venv\Scripts\python.exe -m uvicorn main:app --host 0.0.0.0 --port 8000
+.\venv\Scripts\python.exe -m uvicorn main:app --host 127.0.0.1 --port 8000
 ```
-> Server backend aktif di: `http://127.0.0.1:8000` (otomatis mendeteksi COM3 & COM6).
 
-#### 3. Terminal 2: Jalankan Web Dashboard
-```bash
+**Terminal 2 — Frontend Mode Development (`5173`) atau Production Preview (`4173`, direkomendasikan untuk Lighthouse):**
+```powershell
 cd frontend
+# Mode development:
 npm run dev
+
+# ATAU Mode production preview (untuk audit Lighthouse yang akurat):
+npm run build
+npm run preview -- --port 4173
 ```
-> Akses dashboard melalui browser: **`http://localhost:5173/`**
 
 ---
 
-## 📊 Ambang Batas Logika Ergonomi (Thresholds)
+## 4. Panduan Reproduksi Pengujian (Lighthouse & k6 / JMeter)
 
-Sistem mengklasifikasikan postur tubuh ke dalam 3 level status:
+Seluruh skrip uji dan panduan detail tersedia di folder [`benchmarks/`](benchmarks/):
+- [benchmarks/BENCHMARK_GUIDE.md](benchmarks/BENCHMARK_GUIDE.md) — Langkah pengujian lengkap
+- [benchmarks/k6-telemetry-load.js](benchmarks/k6-telemetry-load.js) — Skrip beban k6 (20–50 VUs, read + batch write)
+- [benchmarks/jmeter-tegar-plan.jmx](benchmarks/jmeter-tegar-plan.jmx) — Test Plan Apache JMeter
+- [benchmarks/run-lighthouse.ps1](benchmarks/run-lighthouse.ps1) — Otomasi Google Lighthouse Mobile & Desktop (Incognito)
 
-| Status | Syarat Jarak | Syarat Kemiringan (Pitch) | Indikator LED | Buzzer |
-| :--- | :--- | :--- | :--- | :--- |
-| **AMAN** | > 45 cm | ≤ 10.0° | Hijau Aktif | Mati |
-| **WASPADA** | 15 cm - 45 cm | 10.1° - 25.0° | Kuning Aktif | Beep berkala (150ms) |
-| **BAHAYA** | < 15 cm | > 25.0° | Merah Aktif | Menyala terus-menerus |
-| **ERROR / STANDBY** | ≤ 0 atau > 400 cm | - | Semua Mati | Mati |
+### A. Menjalankan Uji Backend (k6)
 
----
+```powershell
+# 1. Pastikan uvicorn berjalan pada branch `baseline`, lalu jalankan:
+k6 run -e TARGET_URL=http://127.0.0.1:8000 --summary-export=benchmarks/k6-baseline.json benchmarks/k6-telemetry-load.js
 
-## 🛠️ Panduan Flash Firmware ESP8266 (PlatformIO)
-
-Jika ingin memperbarui program di dalam mikrokontroler:
-
-1. Buka folder `firmware`.
-2. Compile dan upload langsung ke port COM3:
-   ```bash
-   cd firmware
-   pio run -t upload --upload-port COM3
-   ```
-3. Pantau Serial Monitor:
-   ```bash
-   pio device monitor -b 115200
-   ```
-
----
-
-## 🧪 Testing Tanpa Hardware (Mock Mode)
-
-Jika Anda ingin mendemokan dashboard di komputer lain tanpa membawa ESP8266:
-Cukup jalankan:
-```bash
-cd backend
-python bridge.py --mock
+# 2. Pindah ke branch `optimized`, restart uvicorn, lalu jalankan skenario identik:
+k6 run -e TARGET_URL=http://127.0.0.1:8000 --summary-export=benchmarks/k6-optimized.json benchmarks/k6-telemetry-load.js
 ```
-Bridge akan menghasilkan simulasi gerakan duduk alami (Aman -> Waspada -> Bahaya) dengan latensi <1ms.
+
+### B. Menjalankan Uji Frontend (Google Lighthouse Incognito)
+
+```powershell
+# 1. Build & preview branch `baseline` di port 4173, lalu audit:
+.\benchmarks\run-lighthouse.ps1 -BranchLabel baseline -TargetUrl "http://127.0.0.1:4173"
+
+# 2. Build & preview branch `optimized` di port 4173, lalu audit:
+.\benchmarks\run-lighthouse.ps1 -BranchLabel optimized -TargetUrl "http://127.0.0.1:4173"
+
+# Atau audit domain produksi Anda:
+.\benchmarks\run-lighthouse.ps1 -BranchLabel optimized -TargetUrl "https://YOUR_TARGET_URL"
+```
 
 ---
 
-## 📡 REST API & WebSocket Reference
+### Format Pencatatan Hasil Pengujian (Untuk Laporan Optimasi PDF)
 
-- **WebSocket Live Telemetry**: `ws://127.0.0.1:8000/ws/telemetry`
-- **Health Check**: `GET http://127.0.0.1:8000/api/health`
-- **Snapshot Telemetri Terakhir**: `GET http://127.0.0.1:8000/api/telemetry`
+> **Catatan:** Jangan mengarang angka pengukuran. Isi tabel berikut menggunakan angka median hasil eksekusi aktual di lingkungan Anda.
+
+#### Tabel 1. Hasil Pengujian Frontend — Google Lighthouse (Mobile & Desktop, Incognito)
+
+| Mode | Metrik | `baseline` | `optimized` | Perubahan ($\Delta$) |
+| :--- | :--- | :---: | :---: | :---: |
+| **Mobile** | Performance Score | `[isi]` | `[isi]` | `[isi]` |
+| **Mobile** | First Contentful Paint (FCP) | `[isi ms/s]` | `[isi ms/s]` | `[isi %]` |
+| **Mobile** | Largest Contentful Paint (LCP) | `[isi ms/s]` | `[isi ms/s]` | `[isi %]` |
+| **Mobile** | Total Blocking Time (TBT) | `[isi ms]` | `[isi ms]` | `[isi %]` |
+| **Mobile** | Cumulative Layout Shift (CLS) | `[isi]` | `[isi]` | `[isi]` |
+| **Desktop** | Performance Score | `[isi]` | `[isi]` | `[isi]` |
+| **Desktop** | First Contentful Paint (FCP) | `[isi ms/s]` | `[isi ms/s]` | `[isi %]` |
+| **Desktop** | Largest Contentful Paint (LCP) | `[isi ms/s]` | `[isi ms/s]` | `[isi %]` |
+| **Desktop** | Total Blocking Time (TBT) | `[isi ms]` | `[isi ms]` | `[isi %]` |
+| **Desktop** | Cumulative Layout Shift (CLS) | `[isi]` | `[isi]` | `[isi]` |
+
+#### Tabel 2. Hasil Pengujian Beban Backend & Telemetri — k6 / Apache JMeter
+
+| Alat Uji | Metrik | `baseline` | `optimized` | Perubahan ($\Delta$) |
+| :--- | :--- | :---: | :---: | :---: |
+| **k6 / JMeter** | Avg Response Time (`http_req_duration` avg) | `[isi ms]` | `[isi ms]` | `[isi %]` |
+| **k6 / JMeter** | p95 Latency (`http_req_duration` p95) | `[isi ms]` | `[isi ms]` | `[isi %]` |
+| **k6 / JMeter** | Throughput (`http_reqs` / RPS) | `[isi req/s]` | `[isi req/s]` | `[isi %]` |
+| **k6 / JMeter** | Error Rate (`http_req_failed`) | `[isi %]` | `[isi %]` | `[isi %]` |
+
+---
+
+## 5. Referensi Endpoint API & WebSocket
+
+- `WS  /ws/telemetry` — Streaming telemetri real-time & binding sesi
+- `GET /api/health` — Status kesehatan gateway, port hardware, dan klien aktif
+- `GET /api/telemetry` — Snapshot telemetri terakhir
+- `GET /api/telemetry/history` — Buffer riwayat 60 detik terakhir
+- `GET /api/telemetry/events` — Riwayat kejadian/alert postur
+- `GET /api/devices` — Topologi 6 modul hardware TEGAR & deteksi port COM
+- `GET /api/insights/prediction` — Prediksi jam rawan kelelahan postur (ML)
+- `GET /api/vision/stream` — Stream MJPEG dengan overlay pose MediaPipe
+- `POST /api/telemetry/log-batch` — Ingesti batch telemetri teragregasi ke Supabase
+- `POST /api/telemetry/calibrate` — Kalibrasi titik nol (*zero-point tare*)
+- `POST /api/sessions/start` & `POST /api/sessions/close` — Manajemen sesi pemantauan
