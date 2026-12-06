@@ -33,6 +33,7 @@ class PosturalFatiguePredictor:
         self.supabase = supabase_client
         self.cached_predictions: Dict[str, Any] = {}
         self.last_prediction_time: float = 0.0
+        self._last_sync_by_user: Dict[str, float] = {}
 
     def compute_hourly_fatigue_forecast(
         self,
@@ -295,10 +296,16 @@ class PosturalFatiguePredictor:
         self.last_prediction_time = time.time()
         return result
 
-    async def sync_prediction_to_supabase(self, user_id: str, forecast: Dict[str, Any]):
-        """Upserts ML prediction results into public.ai_analytics_summary."""
+    async def sync_prediction_to_supabase(self, user_id: str, forecast: Dict[str, Any], min_interval_sec: float = 60.0):
+        """Upserts ML prediction results into public.ai_analytics_summary (throttled per user)."""
         if not self.supabase or not user_id:
             return
+
+        now = time.time()
+        last_sync = self._last_sync_by_user.get(user_id, 0.0)
+        if (now - last_sync) < min_interval_sec:
+            return
+        self._last_sync_by_user[user_id] = now
 
         today_str = datetime.now(WIB).strftime("%Y-%m-%d")
         summary_payload = {

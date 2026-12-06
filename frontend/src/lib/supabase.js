@@ -20,6 +20,26 @@ export const isSupabaseConfigured = () => {
 const OFFLINE_TELEMETRY_QUEUE_KEY = 'tegar_offline_telemetry_queue';
 const OFFLINE_AUDIT_QUEUE_KEY = 'tegar_offline_audit_queue';
 
+// Detect whether local Python FastAPI gateway is reachable in current origin
+const BACKEND_BASE_URL = (import.meta.env.VITE_BACKEND_URL || '').replace(/\/$/, '');
+export function isLocalBackendAvailable() {
+  if (BACKEND_BASE_URL) return true;
+  if (typeof window === 'undefined') return false;
+  const host = window.location.hostname;
+  return host === 'localhost' || host === '127.0.0.1';
+}
+export function getBackendBaseUrl() {
+  return BACKEND_BASE_URL || 'http://127.0.0.1:8000';
+}
+
+// In-memory TTL cache & write-deduplication state to minimize Supabase round-trips
+const READ_CACHE_TTL_MS = 15000;
+const readCache = new Map();
+let lastFlushedTelemetry = null; // { sessionId, distance, pitch, status, flushedAt }
+const TELEMETRY_HEARTBEAT_MS = 15000;
+const DIST_DELTA_THRESHOLD = 1.0;
+const PITCH_DELTA_THRESHOLD = 0.8;
+
 // Instantiate live Supabase client
 let clientInstance = null;
 if (isSupabaseConfigured()) {
@@ -212,30 +232,25 @@ export async function createMonitoringSession(userId, deviceId = null) {
 
     if (error) {
       console.warn('createMonitoringSession note:', error.message);
-      // Fallback: Notify backend to create session
-      try {
-        const res = await fetch('http://127.0.0.1:8000/api/sessions/start', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ user_id: userId }),
-        });
-        if (res.ok) {
-          const bData = await res.json();
-          return { id: bData.session_id, user_id: userId, status: 'ACTIVE' };
-        }
-      } catch {}
+      // Fallback: Notify local backend only when running locally or explicitly configured
+      if (isLocalBackendAvailable()) {
+        try {
+          const res = await fetch(`${getBackendBaseUrl()}/api/sessions/start`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ user_id: userId }),
+          });
+          if (res.ok) {
+            const bData = await res.json();
+            return { id: bData.session_id, user_id: userId, status: 'ACTIVE' };
+          }
+        } catch {}
+      }
       return null;
     }
 
-    // Notify backend WebSocket of active session ID
-    try {
-      fetch('http://127.0.0.1:8000/api/sessions/start', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ user_id: userId, device_id: deviceId }),
-      }).catch(() => {});
-    } catch {}
-
+    // Note: Active session binding to backend WebSocket is handled via { action: 'set_session' }
+    // in TelemetryDashboard to avoid creating a duplicate row via /api/sessions/start.
     return data;
   } catch (err) {
     console.warn('Error in createMonitoringSession:', err);
@@ -266,20 +281,22 @@ export async function closeMonitoringSession(
     }
   }
 
-  // Also notify backend API (to ensure server state is synchronized)
-  try {
-    await fetch('http://127.0.0.1:8000/api/sessions/close', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        session_id: sessionId,
-        total_duration_seconds: payload.total_duration_seconds,
-        compliance_rate: payload.compliance_rate,
-        status: payload.status,
-      }),
-      keepalive: true, // Enables delivery even during page unload
-    });
-  } catch {}
+  // Also notify local backend API (only when local/configured) to synchronize server state
+  if (isLocalBackendAvailable()) {
+    try {
+      await fetch(`${getBackendBaseUrl()}/api/sessions/close`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          session_id: sessionId,
+          total_duration_seconds: payload.total_duration_seconds,
+          compliance_rate: payload.compliance_rate,
+          status: payload.status,
+        }),
+        keepalive: true, // Enables delivery even during page unload
+      });
+    } catch {}
+  }
 
   return payload;
 }
@@ -344,6 +361,20 @@ export async function insertTelemetryLogsBatch(sessionId, points) {
     }];
   }
 
+  // Skip redundant writes if posture & sensor values are steady within heartbeat window
+  const candidate = recordsToInsert[0];
+  const nowMs = Date.now();
+  if (
+    lastFlushedTelemetry &&
+    lastFlushedTelemetry.sessionId === sessionId &&
+    lastFlushedTelemetry.status === candidate.postur_status &&
+    Math.abs(lastFlushedTelemetry.distance - candidate.distance) < DIST_DELTA_THRESHOLD &&
+    Math.abs(lastFlushedTelemetry.pitch - candidate.pitch) < PITCH_DELTA_THRESHOLD &&
+    nowMs - lastFlushedTelemetry.flushedAt < TELEMETRY_HEARTBEAT_MS
+  ) {
+    return true;
+  }
+
   // 1. Try writing via Supabase directly
   let success = false;
   if (supabase && navigator.onLine) {
@@ -359,16 +390,26 @@ export async function insertTelemetryLogsBatch(sessionId, points) {
     }
   }
 
-  // 2. If direct Supabase failed or offline, try backend gateway batch proxy
-  if (!success) {
+  // 2. If direct Supabase failed or offline, try local backend gateway batch proxy
+  if (!success && isLocalBackendAvailable()) {
     try {
-      const res = await fetch('http://127.0.0.1:8000/api/telemetry/log-batch', {
+      const res = await fetch(`${getBackendBaseUrl()}/api/telemetry/log-batch`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ session_id: sessionId, points: recordsToInsert }),
       });
       if (res.ok) success = true;
     } catch {}
+  }
+
+  if (success) {
+    lastFlushedTelemetry = {
+      sessionId,
+      distance: candidate.distance,
+      pitch: candidate.pitch,
+      status: candidate.postur_status,
+      flushedAt: nowMs,
+    };
   }
 
   // 3. Offline Resilience: Store to local queue for automatic background retry
@@ -427,9 +468,9 @@ export async function insertPostureAuditLog(
     }
   }
 
-  if (!success) {
+  if (!success && isLocalBackendAvailable()) {
     try {
-      const res = await fetch('http://127.0.0.1:8000/api/audit/log', {
+      const res = await fetch(`${getBackendBaseUrl()}/api/audit/log`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(record),
@@ -497,25 +538,34 @@ if (typeof window !== 'undefined') {
 export async function fetchAiAnalyticsSummary(userId, summaryDate = null) {
   if (!userId) return null;
   const targetDate = summaryDate || getWIBDateString();
+  const cacheKey = `ai_summary:${userId}:${targetDate}`;
+  const cached = readCache.get(cacheKey);
+  if (cached && Date.now() - cached.ts < READ_CACHE_TTL_MS) {
+    return cached.value;
+  }
 
-  // 1. First attempt: Query live FastAPI ML Prediction endpoint
-  try {
-    const res = await fetch(`http://127.0.0.1:8000/api/insights/prediction?user_id=${userId}`);
-    if (res.ok) {
-      const predData = await res.json();
-      if (predData && predData.peak_hour) {
-        return {
-          summary_date: targetDate,
-          peak_fatigue_start: predData.peak_fatigue_start || '14:00:00',
-          peak_fatigue_end: predData.peak_fatigue_end || '16:00:00',
-          total_bahaya_count: predData.total_bahaya || 0,
-          average_pitch: predData.average_pitch,
-          recommendation_text: predData.insights?.[0]?.description || '',
-          ml_forecast: predData,
-        };
+  // 1. First attempt: Query live FastAPI ML Prediction endpoint (only when local/configured)
+  if (isLocalBackendAvailable()) {
+    try {
+      const res = await fetch(`${getBackendBaseUrl()}/api/insights/prediction?user_id=${userId}`);
+      if (res.ok) {
+        const predData = await res.json();
+        if (predData && predData.peak_hour) {
+          const result = {
+            summary_date: targetDate,
+            peak_fatigue_start: predData.peak_fatigue_start || '14:00:00',
+            peak_fatigue_end: predData.peak_fatigue_end || '16:00:00',
+            total_bahaya_count: predData.total_bahaya || 0,
+            average_pitch: predData.average_pitch,
+            recommendation_text: predData.insights?.[0]?.description || '',
+            ml_forecast: predData,
+          };
+          readCache.set(cacheKey, { ts: Date.now(), value: result });
+          return result;
+        }
       }
-    }
-  } catch {}
+    } catch {}
+  }
 
   // 2. Second attempt: Query Supabase public.ai_analytics_summary directly
   if (supabase) {
@@ -527,7 +577,10 @@ export async function fetchAiAnalyticsSummary(userId, summaryDate = null) {
         .eq('summary_date', targetDate)
         .maybeSingle();
 
-      if (!error && data && data.peak_fatigue_start) return data;
+      if (!error && data && data.peak_fatigue_start) {
+        readCache.set(cacheKey, { ts: Date.now(), value: data });
+        return data;
+      }
     } catch {}
   }
 
@@ -545,7 +598,7 @@ export async function fetchAiAnalyticsSummary(userId, summaryDate = null) {
         const chronologicalLogs = [...recentLogs].reverse();
         const clientForecast = computeHourlyFatigueForecast(chronologicalLogs);
         if (clientForecast) {
-          return {
+          const result = {
             summary_date: targetDate,
             peak_fatigue_start: clientForecast.peak_fatigue_start || '14:00:00',
             peak_fatigue_end: clientForecast.peak_fatigue_end || '16:00:00',
@@ -554,6 +607,8 @@ export async function fetchAiAnalyticsSummary(userId, summaryDate = null) {
             recommendation_text: clientForecast.insights?.[0]?.description || '',
             ml_forecast: clientForecast,
           };
+          readCache.set(cacheKey, { ts: Date.now(), value: result });
+          return result;
         }
       }
     } catch (clientErr) {
@@ -598,6 +653,12 @@ export async function upsertAiAnalyticsSummary(userId, summaryData) {
 export async function fetchTelemetryAggregations(userId, timeFilter = 'today') {
   if (!userId || !supabase) return null;
 
+  const cacheKey = `telem_agg:${userId}:${timeFilter}`;
+  const cached = readCache.get(cacheKey);
+  if (cached && Date.now() - cached.ts < READ_CACHE_TTL_MS) {
+    return cached.value;
+  }
+
   try {
     // 1. Calculate WIB date threshold
     let dateThreshold = new Date();
@@ -618,11 +679,12 @@ export async function fetchTelemetryAggregations(userId, timeFilter = 'today') {
 
     const sessionIds = userSessions && userSessions.length > 0 ? userSessions.map((s) => s.id) : [];
 
-    // 2. Fetch telemetry logs (with fallback if sessions are standalone)
+    // 2. Fetch telemetry logs (bounded to 2000 latest samples to keep query & aggregation fast)
     let logsQuery = supabase
       .from('telemetry_logs')
       .select('distance, pitch, postur_status, ai_fps, created_at')
-      .order('created_at', { ascending: true });
+      .order('created_at', { ascending: true })
+      .limit(2000);
 
     if (sessionIds.length > 0) {
       logsQuery = logsQuery.in('session_id', sessionIds);
@@ -676,7 +738,7 @@ export async function fetchTelemetryAggregations(userId, timeFilter = 'today') {
       }
     });
 
-    return {
+    const aggResult = {
       totalCount,
       amanCount,
       waspadaCount,
@@ -688,6 +750,8 @@ export async function fetchTelemetryAggregations(userId, timeFilter = 'today') {
       peakHour,
       logsCount: logs.length,
     };
+    readCache.set(cacheKey, { ts: Date.now(), value: aggResult });
+    return aggResult;
   } catch (err) {
     console.warn('Error computing telemetry aggregations:', err);
     return null;

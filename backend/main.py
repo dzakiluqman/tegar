@@ -59,7 +59,7 @@ logger = logging.getLogger("tegar_backend")
 SUPABASE_URL = os.getenv("SUPABASE_URL") or os.getenv("VITE_SUPABASE_URL", "")
 SUPABASE_ANON_KEY = os.getenv("SUPABASE_ANON_KEY") or os.getenv("VITE_SUPABASE_ANON_KEY", "")
 
-# Initialize Supabase client if configured
+# Initialize Supabase client if configured (singleton connection reuse)
 supabase_client: Optional[Client] = None
 if HAS_SUPABASE and SUPABASE_URL and SUPABASE_ANON_KEY and not "YOUR_PROJECT" in SUPABASE_URL:
     try:
@@ -67,6 +67,128 @@ if HAS_SUPABASE and SUPABASE_URL and SUPABASE_ANON_KEY and not "YOUR_PROJECT" in
         logger.info("⚡ [SUPABASE] Successfully connected to Supabase Cloud.")
     except Exception as e:
         logger.warning(f"⚠️ [SUPABASE] Initialization notice: {e}")
+
+# =========================================================================
+# Supabase Telemetry Batching & Caching Helpers
+# =========================================================================
+
+class TelemetryBatchBuffer:
+    """
+    Batches and throttles telemetry writes to Supabase (`telemetry_logs`).
+    - Reuses the singleton `supabase_client` connection pool.
+    - Deduplicates steady-state readings within a 15s heartbeat window.
+    - Flushes immediately on significant posture status transitions or buffer full.
+    """
+    def __init__(self, flush_interval_sec: float = 5.0, heartbeat_sec: float = 15.0, max_buffer: int = 20):
+        self.flush_interval_sec = flush_interval_sec
+        self.heartbeat_sec = heartbeat_sec
+        self.max_buffer = max_buffer
+        self._buffer: List[Dict[str, Any]] = []
+        self._last_flush_ts: float = 0.0
+        self._last_sent_sample: Optional[Dict[str, Any]] = None
+        self._lock = asyncio.Lock()
+
+    def _is_significant_change(self, rec: Dict[str, Any], now: float) -> bool:
+        prev = self._last_sent_sample
+        if prev is None:
+            return True
+        if prev.get("session_id") != rec.get("session_id"):
+            return True
+        if prev.get("postur_status") != rec.get("postur_status"):
+            return True
+        if (now - self._last_flush_ts) >= self.heartbeat_sec:
+            return True
+        if abs(float(prev.get("distance", 0.0)) - float(rec.get("distance", 0.0))) >= 1.0:
+            return True
+        if abs(float(prev.get("pitch", 0.0)) - float(rec.get("pitch", 0.0))) >= 0.8:
+            return True
+        return False
+
+    async def enqueue_and_maybe_flush(self, record: Dict[str, Any]) -> int:
+        """Queues a record and flushes if status changed or window/capacity reached."""
+        if not supabase_client:
+            return 0
+        now = time.time()
+        status_changed = (
+            self._last_sent_sample is not None
+            and self._last_sent_sample.get("postur_status") != record.get("postur_status")
+        )
+        async with self._lock:
+            self._buffer.append(record)
+            should_flush = (
+                status_changed
+                or len(self._buffer) >= self.max_buffer
+                or (now - self._last_flush_ts) >= self.flush_interval_sec
+            )
+            if not should_flush:
+                return 0
+            return await self._flush_locked(now)
+
+    async def flush(self, force: bool = False) -> int:
+        if not supabase_client:
+            return 0
+        async with self._lock:
+            if not self._buffer:
+                return 0
+            return await self._flush_locked(time.time(), force=force)
+
+    async def _flush_locked(self, now: float, force: bool = False) -> int:
+        if not self._buffer:
+            return 0
+        batch = self._buffer[:]
+        self._buffer.clear()
+
+        # Downsample per session_id when multiple points accumulated in the window
+        by_session: Dict[str, List[Dict[str, Any]]] = {}
+        for r in batch:
+            by_session.setdefault(r["session_id"], []).append(r)
+
+        summarized: List[Dict[str, Any]] = []
+        for sess_id, items in by_session.items():
+            if len(items) == 1:
+                candidate = items[0]
+            else:
+                avg_dist = round(sum(float(x["distance"]) for x in items) / len(items), 1)
+                avg_pitch = round(sum(float(x["pitch"]) for x in items) / len(items), 1)
+                avg_fps = round(sum(float(x.get("ai_fps", 0.0)) for x in items) / len(items), 1)
+                dominant = "AMAN"
+                if any(x.get("postur_status") == "BAHAYA" for x in items):
+                    dominant = "BAHAYA"
+                elif any(x.get("postur_status") == "WASPADA" for x in items):
+                    dominant = "WASPADA"
+                candidate = {
+                    "session_id": sess_id,
+                    "distance": avg_dist,
+                    "pitch": avg_pitch,
+                    "postur_status": dominant,
+                    "ai_fps": avg_fps,
+                    "created_at": items[-1]["created_at"],
+                }
+
+            if force or self._is_significant_change(candidate, now):
+                summarized.append(candidate)
+
+        if not summarized:
+            return 0
+
+        def _do_insert():
+            supabase_client.table("telemetry_logs").insert(summarized).execute()
+
+        try:
+            await asyncio.to_thread(_do_insert)
+            self._last_flush_ts = now
+            self._last_sent_sample = summarized[-1]
+            return len(summarized)
+        except Exception as err:
+            logger.debug(f"Supabase batch flush notice: {err}")
+            return 0
+
+telemetry_batcher = TelemetryBatchBuffer(
+    flush_interval_sec=float(os.getenv("SUPABASE_BATCH_WINDOW_SEC", "5.0")),
+    heartbeat_sec=float(os.getenv("SUPABASE_HEARTBEAT_SEC", "15.0")),
+)
+_insights_cache: Dict[str, Tuple[float, Dict[str, Any]]] = {}
+INSIGHTS_CACHE_TTL_SEC = float(os.getenv("INSIGHTS_CACHE_TTL_SEC", "30.0"))
 
 # =========================================================================
 # Data Models
@@ -197,17 +319,20 @@ class ConnectionManager:
 
     async def handle_abrupt_disconnect(self):
         """Safely updates active session to INTERRUPTED if hardware is unplugged unexpectedly."""
-        if self.active_session_id and supabase_client:
-            try:
+        sess_id = self.active_session_id
+        self.active_session_id = None
+        if sess_id and supabase_client:
+            def _mark_interrupted():
                 now_iso = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
                 supabase_client.table("sessions").update({
                     "end_time": now_iso,
                     "status": "INTERRUPTED"
-                }).eq("id", self.active_session_id).execute()
-                logger.info(f"⚡ [PnP] Active session {self.active_session_id} marked as INTERRUPTED due to hardware disconnect.")
+                }).eq("id", sess_id).execute()
+            try:
+                await asyncio.to_thread(_mark_interrupted)
+                logger.info(f"⚡ [PnP] Active session {sess_id} marked as INTERRUPTED due to hardware disconnect.")
             except Exception as e:
                 logger.debug(f"Abrupt session update notice: {e}")
-        self.active_session_id = None
 
     async def connect(self, websocket: WebSocket):
         await websocket.accept()
@@ -952,9 +1077,11 @@ async def history_sampler_loop():
             await asyncio.sleep(1.0)
 
 async def supabase_batch_sync_loop():
-    """Throttled downsampled sync to Supabase (5.0s window, standalone fallback)."""
+    """Throttled downsampled sync to Supabase (standalone fallback with change/heartbeat filter)."""
     while True:
-        await asyncio.sleep(5.0)
+        await asyncio.sleep(telemetry_batcher.flush_interval_sec)
+        # Flush any buffered HTTP batch ingestion points first
+        await telemetry_batcher.flush()
         # If active frontend clients are connected, frontend handles the 5.0s average insert to avoid duplicates!
         if len(manager.active_connections) > 0:
             continue
@@ -962,16 +1089,22 @@ async def supabase_batch_sync_loop():
             continue
         try:
             cur = manager.latest_telemetry
-            # Strictly zero simulation: only save real hardware frames
-            if cur.get("mode") in ("HARDWARE", "HARDWARE_PARTIAL") and (cur.get("distance") is not None or cur.get("pitch") is not None):
-                supabase_client.table("telemetry_logs").insert({
+            # Strictly zero simulation: only save real hardware frames with valid numeric readings
+            dist_val = cur.get("distance")
+            pitch_val = cur.get("pitch")
+            if (
+                cur.get("mode") in ("HARDWARE", "HARDWARE_PARTIAL")
+                and dist_val is not None
+                and pitch_val is not None
+            ):
+                await telemetry_batcher.enqueue_and_maybe_flush({
                     "session_id": manager.active_session_id,
-                    "distance": round(float(cur.get("distance")), 1),
-                    "pitch": round(float(cur.get("pitch")), 1),
+                    "distance": round(float(dist_val), 1),
+                    "pitch": round(float(pitch_val), 1),
                     "postur_status": cur.get("status", "AMAN"),
-                    "ai_fps": round(float(cur.get("ai_fps", 30.0)), 1),
+                    "ai_fps": round(float(cur.get("ai_fps") or 0.0), 1),
                     "created_at": datetime.now(WIB).isoformat()
-                }).execute()
+                })
         except Exception as db_sync_err:
             logger.debug(f"Supabase batch sync notice: {db_sync_err}")
 
@@ -991,6 +1124,7 @@ async def lifespan(app: FastAPI):
     udp_task.cancel()
     history_task.cancel()
     supabase_task.cancel()
+    await telemetry_batcher.flush(force=True)
     vision_pipeline.stop()
     if hw_manager.esp12e_ser and hw_manager.esp12e_ser.is_open:
         hw_manager.esp12e_ser.close()
@@ -1219,12 +1353,26 @@ async def flip_camera(req: Dict[str, Any]):
 async def get_insights_prediction(user_id: Optional[str] = None):
     """
     Returns real Machine Learning forecast for peak fatigue hours (08:00 - 17:00)
-    and actionable ergonomic coaching recommendations.
+    and actionable ergonomic coaching recommendations (cached for INSIGHTS_CACHE_TTL_SEC).
     """
+    cache_key = user_id or "_local"
+    now = time.time()
+    cached = _insights_cache.get(cache_key)
+    if cached and (now - cached[0]) < INSIGHTS_CACHE_TTL_SEC:
+        return cached[1]
+
     logs = []
     if supabase_client and user_id:
+        def _fetch_logs():
+            return (
+                supabase_client.table("telemetry_logs")
+                .select("distance,pitch,postur_status,ai_fps,created_at")
+                .order("created_at", desc=True)
+                .limit(500)
+                .execute()
+            )
         try:
-            res = supabase_client.table("telemetry_logs").select("*").order("created_at", desc=True).limit(500).execute()
+            res = await asyncio.to_thread(_fetch_logs)
             if res.data:
                 logs = res.data
         except Exception as e:
@@ -1244,6 +1392,7 @@ async def get_insights_prediction(user_id: Optional[str] = None):
         ]
 
     forecast = ml_predictor.compute_hourly_fatigue_forecast(logs)
+    _insights_cache[cache_key] = (now, forecast)
     if supabase_client and user_id:
         asyncio.create_task(ml_predictor.sync_prediction_to_supabase(user_id, forecast))
     return forecast
@@ -1299,7 +1448,7 @@ async def calibrate_sensor(req: CalibrationRequest):
     })
 
     if supabase_client and req.user_id:
-        try:
+        def _upsert_calibration():
             supabase_client.table("calibration_settings").upsert({
                 "user_id": req.user_id,
                 "baseline_distance": req.target_distance or 50.0,
@@ -1307,6 +1456,8 @@ async def calibrate_sensor(req: CalibrationRequest):
                 "pitch_offset": pitch_offset,
                 "is_calibrated": True
             }).execute()
+        try:
+            await asyncio.to_thread(_upsert_calibration)
         except Exception as e:
             logger.debug(f"Supabase calibration save: {e}")
 
@@ -1390,7 +1541,7 @@ async def scan_devices_endpoint():
 
 @app.post("/api/sessions/start")
 async def start_session_endpoint(req: SessionStartRequest):
-    """Starts a monitoring session in public.sessions."""
+    """Starts a monitoring session in public.sessions (non-blocking Supabase I/O)."""
     session_id = str(uuid.uuid4())
     manager.active_session_id = session_id
     manager.active_user_id = req.user_id
@@ -1398,8 +1549,8 @@ async def start_session_endpoint(req: SessionStartRequest):
     if not supabase_client:
         return {"success": True, "session_id": session_id, "mock": True}
 
-    try:
-        # 1. Get or create device (graceful under RLS)
+    def _create_session_sync() -> Tuple[str, Optional[str]]:
+        nonlocal session_id
         device_id = None
         try:
             dev_res = supabase_client.table("devices").select("id").eq("user_id", req.user_id).limit(1).execute()
@@ -1420,17 +1571,18 @@ async def start_session_endpoint(req: SessionStartRequest):
         except Exception as dev_lookup_err:
             logger.debug(f"Device query note: {dev_lookup_err}")
 
-        # 2. Insert active session
         sess_res = supabase_client.table("sessions").insert({
             "id": session_id,
             "user_id": req.user_id,
             "device_id": device_id,
             "status": "ACTIVE"
         }).execute()
-
         if sess_res.data and len(sess_res.data) > 0:
             session_id = sess_res.data[0]["id"]
+        return session_id, device_id
 
+    try:
+        session_id, device_id = await asyncio.to_thread(_create_session_sync)
         manager.active_session_id = session_id
         logger.info(f"✨ [SESSION] Started new monitoring session {session_id} for user {req.user_id}")
         return {"success": True, "session_id": session_id, "device_id": device_id}
@@ -1444,10 +1596,12 @@ async def close_session_endpoint(req: SessionCloseRequest):
     if manager.active_session_id == req.session_id:
         manager.active_session_id = None
 
+    await telemetry_batcher.flush(force=True)
+
     if not supabase_client:
         return {"success": True, "message": "Closed locally"}
 
-    try:
+    def _close_session_sync():
         now_iso = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
         supabase_client.table("sessions").update({
             "end_time": now_iso,
@@ -1455,6 +1609,9 @@ async def close_session_endpoint(req: SessionCloseRequest):
             "compliance_rate": round(req.compliance_rate or 100.0, 2),
             "status": req.status or "COMPLETED"
         }).eq("id", req.session_id).execute()
+
+    try:
+        await asyncio.to_thread(_close_session_sync)
         logger.info(f"🏁 [SESSION] Closed session {req.session_id} (Status: {req.status}, Compliance: {req.compliance_rate}%)")
         return {"success": True, "message": "Session closed successfully"}
     except Exception as e:
@@ -1463,9 +1620,9 @@ async def close_session_endpoint(req: SessionCloseRequest):
 
 @app.post("/api/telemetry/log-batch")
 async def log_telemetry_batch_endpoint(req: TelemetryBatchRequest):
-    """Batch ingestion endpoint for buffered telemetry (1-2s window)."""
-    if not supabase_client or not req.points:
-        return {"success": True, "count": 0}
+    """Batch ingestion endpoint with window downsampling and Supabase write throttling."""
+    if not req.points:
+        return {"success": True, "inserted": 0}
 
     try:
         now_iso = datetime.now(WIB).isoformat()
@@ -1481,7 +1638,10 @@ async def log_telemetry_batch_endpoint(req: TelemetryBatchRequest):
             for p in req.points
             if p.get("distance") is not None and p.get("pitch") is not None
         ]
-        # Downsample window to exactly 1 average record if multiple raw samples were passed
+        if not records:
+            return {"success": True, "inserted": 0}
+
+        # Downsample window to 1 summary record when multiple raw samples are submitted
         if len(records) > 1:
             avg_dist = round(sum(r["distance"] for r in records) / len(records), 1)
             avg_pitch = round(sum(r["pitch"] for r in records) / len(records), 1)
@@ -1491,22 +1651,22 @@ async def log_telemetry_batch_endpoint(req: TelemetryBatchRequest):
                 dominant_status = "BAHAYA"
             elif any(r["postur_status"] == "WASPADA" for r in records):
                 dominant_status = "WASPADA"
-            records = [{
+            summary_record = {
                 "session_id": req.session_id,
                 "distance": avg_dist,
                 "pitch": avg_pitch,
                 "postur_status": dominant_status,
                 "ai_fps": avg_fps,
                 "created_at": records[-1]["created_at"]
-            }]
-        if records:
-            def _insert_logs():
-                try:
-                    supabase_client.table("telemetry_logs").insert(records).execute()
-                except Exception:
-                    pass
-            asyncio.create_task(asyncio.to_thread(_insert_logs))
-        return {"success": True, "inserted": len(records)}
+            }
+        else:
+            summary_record = records[0]
+
+        if not supabase_client:
+            return {"success": True, "inserted": 0, "buffered": 1}
+
+        asyncio.create_task(telemetry_batcher.enqueue_and_maybe_flush(summary_record))
+        return {"success": True, "inserted": 1}
     except Exception as e:
         logger.debug(f"Telemetry batch insert notice: {e}")
         return {"success": False, "error": str(e)}
