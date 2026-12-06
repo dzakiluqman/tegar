@@ -18,6 +18,7 @@ WIB = timezone(timedelta(hours=7))
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect, HTTPException
 from fastapi.responses import StreamingResponse
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.middleware.gzip import GZipMiddleware
 from pydantic import BaseModel, Field
 from dotenv import load_dotenv
 
@@ -401,8 +402,11 @@ class ConnectionManager:
             **self.latest_telemetry
         })
 
-        # Event trigger on status transition to DANGER
-        if (status == "BAHAYA" or status == "DANGER") and prev_status not in ("BAHAYA", "DANGER"):
+        # Event trigger on status transition to DANGER (with 3s cooldown against sensor jitter)
+        now_sec = time.time()
+        last_danger_ts = getattr(self, "_last_danger_event_ts", 0.0)
+        if (status == "BAHAYA" or status == "DANGER") and prev_status not in ("BAHAYA", "DANGER") and (now_sec - last_danger_ts) >= 3.0:
+            self._last_danger_event_ts = now_sec
             dist_str = f"{dist:.1f} cm" if dist is not None else "-- cm"
             pitch_str = f"{pitch:.1f}°" if pitch is not None else "--°"
             event_item = {
@@ -443,10 +447,12 @@ class ConnectionManager:
                             pass
                 asyncio.create_task(asyncio.to_thread(_bg_events_log))
 
-        # MediaPipe Pose Ground-Truth Slouch Validation ("Membungkuk")
+        # MediaPipe Pose Ground-Truth Slouch Validation ("Membungkuk", 3s cooldown)
         is_slouching = snapshot.get("is_slouching", False)
         prev_slouch = getattr(self, "_prev_slouching", False)
-        if is_slouching and not prev_slouch:
+        last_slouch_ts = getattr(self, "_last_slouch_event_ts", 0.0)
+        if is_slouching and not prev_slouch and (now_sec - last_slouch_ts) >= 3.0:
+            self._last_slouch_event_ts = now_sec
             slouch_event = {
                 "id": int(now_ms),
                 "time": time.strftime("%H:%M:%S"),
@@ -503,6 +509,8 @@ class DualHardwareManager:
         self.fusion = DualDataFusionEngine()
         self.last_status_sent: str = "STANDBY"
         self.lock = asyncio.Lock()
+        self._cached_ports: List[Dict[str, Any]] = []
+        self._last_port_scan_ts: float = 0.0
 
         self.esp12e_info: Dict[str, Any] = {
             "name": ESP12E_SPEC["name"],
@@ -545,10 +553,13 @@ class DualHardwareManager:
             ports.append(f"Desk: {self.esp32s3_port}")
         return " | ".join(ports) if ports else (self.esp32s3_port or self.esp12e_port or "COM3")
 
-    def scan_usb_ports(self) -> List[Dict[str, Any]]:
-        """Scans system COM ports and identifies potential IoT nodes (excluding Bluetooth)."""
+    def scan_usb_ports(self, force: bool = False) -> List[Dict[str, Any]]:
+        """Scans system COM ports and identifies potential IoT nodes (cached for 2s to avoid blocking under load)."""
         if not HAS_SERIAL:
             return []
+        now = time.time()
+        if not force and (now - self._last_port_scan_ts) < 2.0:
+            return self._cached_ports
         candidates = []
         for p in serial.tools.list_ports.comports():
             desc = (p.description or "").upper()
@@ -566,6 +577,8 @@ class DualHardwareManager:
                 "is_esp_candidate": cls in ("ESP12E", "ESP32S3", "GENERIC_USB"),
                 "node_role": "Wearable Back (MPU-6050)" if cls == "ESP12E" else ("Desk Gateway (Sonar & Cam)" if cls == "ESP32S3" else "Generic Serial")
             })
+        self._cached_ports = candidates
+        self._last_port_scan_ts = now
         return candidates
 
     def auto_assign_ports(self):
@@ -858,6 +871,8 @@ async def pnp_hardware_watcher_loop():
     buf_12e = ""
     buf_s3 = ""
     last_reconnect_check = 0
+    last_broadcast_seq = -1
+    last_broadcast_time = 0.0
 
     while True:
         try:
@@ -999,10 +1014,18 @@ async def pnp_hardware_watcher_loop():
 
             snapshot = hw_manager.fusion.get_fused_snapshot()
             if snapshot.get("mode") in ("HARDWARE", "HARDWARE_PARTIAL"):
-                await manager.apply_and_broadcast_fused(snapshot)
+                new_st = snapshot.get("status")
+                prev_st = manager.latest_telemetry.get("status")
+                seq_changed = hw_manager.fusion.ingest_seq != last_broadcast_seq
+                rate_ok = (now - last_broadcast_time) >= 0.05  # Cap steady broadcast at ~20 Hz
+                status_changed = bool(new_st and new_st != prev_st)
+
+                if status_changed or (seq_changed and rate_ok):
+                    last_broadcast_seq = hw_manager.fusion.ingest_seq
+                    last_broadcast_time = now
+                    await manager.apply_and_broadcast_fused(snapshot)
 
                 # Hardware Actuator Feedback: Trigger Traffic Light & Buzzer on ESP32-S3
-                new_st = snapshot.get("status")
                 now_act = time.time()
                 if new_st and (new_st != hw_manager.last_status_sent or (now_act - getattr(hw_manager, "_last_act_sync", 0) > 1.5)):
                     hw_manager.last_status_sent = new_st
@@ -1013,7 +1036,7 @@ async def pnp_hardware_watcher_loop():
                 if manager.latest_telemetry.get("mode") != "STANDBY":
                     await manager.set_standby_mode()
 
-            await asyncio.sleep(0.01)
+            await asyncio.sleep(0.02)
 
         except Exception as loop_err:
             logger.error(f"PnP Dual Loop exception: {loop_err}")
@@ -1149,6 +1172,7 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+app.add_middleware(GZipMiddleware, minimum_size=500)
 
 # =========================================================================
 # REST Endpoints
@@ -1470,7 +1494,7 @@ async def calibrate_sensor(req: CalibrationRequest):
 @app.get("/api/devices")
 async def list_devices():
     """Lists system COM ports and identifies connected dual microcontrollers dynamically."""
-    ports = hw_manager.scan_usb_ports()
+    ports = await asyncio.to_thread(hw_manager.scan_usb_ports)
     hw_manager.auto_assign_ports()
 
     return {

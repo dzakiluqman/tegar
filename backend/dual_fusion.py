@@ -276,6 +276,76 @@ def compute_ergonomic_status(
     return "AMAN"
 
 # =========================================================================
+# Temporal Debounce & Hysteresis Stabilizer (Anti-Flicker for Sensor Noise)
+# =========================================================================
+
+class PostureStatusStabilizer:
+    """
+    Prevents rapid status flickering (AMAN <-> WASPADA <-> BAHAYA) caused by
+    sensor jitter near ergonomic thresholds, using hysteresis deadbands and
+    a short temporal confirmation window.
+    """
+    def __init__(self, confirm_window_sec: float = 0.25):
+        self.confirm_window_sec = confirm_window_sec
+        self.stable_status: str = "STANDBY"
+        self._pending_status: Optional[str] = None
+        self._pending_since: float = 0.0
+
+    def update(
+        self,
+        raw_status: str,
+        distance: Optional[float],
+        pitch: Optional[float],
+        neck_angle: Optional[float] = None,
+        is_slouching: bool = False,
+        now: Optional[float] = None,
+    ) -> str:
+        t = now if now is not None else time.time()
+        if raw_status == "STANDBY":
+            self.stable_status = "STANDBY"
+            self._pending_status = None
+            return "STANDBY"
+
+        if self.stable_status == "STANDBY":
+            self.stable_status = raw_status
+            self._pending_status = None
+            return raw_status
+
+        # Apply hysteresis deadband when recovering from an alert state
+        candidate = raw_status
+        if self.stable_status == "BAHAYA" and raw_status != "BAHAYA":
+            in_deadband = (
+                is_slouching
+                or (distance is not None and 0 < distance < 26.5)
+                or (pitch is not None and pitch > 24.0)
+                or (neck_angle is not None and neck_angle > 24.0)
+            )
+            if in_deadband:
+                candidate = "BAHAYA"
+        elif self.stable_status == "WASPADA" and raw_status == "AMAN":
+            in_deadband = (
+                (distance is not None and 25.0 <= distance <= 46.5)
+                or (pitch is not None and 9.0 < pitch <= 25.0)
+                or (neck_angle is not None and 11.0 < neck_angle <= 25.0)
+            )
+            if in_deadband:
+                candidate = "WASPADA"
+
+        if candidate == self.stable_status:
+            self._pending_status = None
+            return self.stable_status
+
+        if self._pending_status != candidate:
+            self._pending_status = candidate
+            self._pending_since = t
+            return self.stable_status
+
+        if (t - self._pending_since) >= self.confirm_window_sec:
+            self.stable_status = candidate
+            self._pending_status = None
+        return self.stable_status
+
+# =========================================================================
 # Dual Data Fusion & Time Synchronization Engine
 # =========================================================================
 
@@ -297,6 +367,8 @@ class DualDataFusionEngine:
 
         self.vision_data: Optional[Dict[str, Any]] = None
         self.vision_rx_time: float = 0.0
+        self.ingest_seq: int = 0
+        self.stabilizer = PostureStatusStabilizer(confirm_window_sec=0.25)
 
         self.calibration = {
             "baseline_distance": 50.0,
@@ -335,12 +407,14 @@ class DualDataFusionEngine:
         self.esp12e_data = payload
         self.esp12e_rx_time = time.time()
         self.esp12e_port = port
+        self.ingest_seq += 1
 
     def ingest_esp32s3(self, payload: Dict[str, Any], port: str):
         """Ingests frame originating from ESP32-S3-CAM (HC-SR04 Sonar & Vision)."""
         self.esp32s3_data = payload
         self.esp32s3_rx_time = time.time()
         self.esp32s3_port = port
+        self.ingest_seq += 1
 
     def ingest_combined(self, payload: Dict[str, Any], port: str):
         """Ingests legacy frame containing both sensors simultaneously."""
@@ -353,11 +427,14 @@ class DualDataFusionEngine:
             self.esp32s3_data = payload
             self.esp32s3_rx_time = now
             self.esp32s3_port = port
+        self.ingest_seq += 1
 
     def ingest_vision(self, payload: Dict[str, Any]):
         """Ingests visual posture metrics from MediaPipe Pose pipeline."""
         self.vision_data = payload
         self.vision_rx_time = time.time()
+        if payload.get("person_detected"):
+            self.ingest_seq += 1
 
     def get_fused_snapshot(self) -> Dict[str, Any]:
         """
@@ -386,7 +463,8 @@ class DualDataFusionEngine:
             ai_fps = vision_fps if vision_live and vision_fps > 0 else (self.esp32s3_data.get("ai_fps") or 30.0)
 
             cal_dist, cal_pitch = self.apply_calibration(raw_dist, raw_pitch)
-            status = compute_ergonomic_status(cal_dist, cal_pitch, neck_angle=neck_angle, is_slouching=is_slouching)
+            raw_status = compute_ergonomic_status(cal_dist, cal_pitch, neck_angle=neck_angle, is_slouching=is_slouching)
+            status = self.stabilizer.update(raw_status, cal_dist, cal_pitch, neck_angle=neck_angle, is_slouching=is_slouching, now=now)
             skew_ms = round(abs(self.esp12e_rx_time - self.esp32s3_rx_time) * 1000, 1)
 
             cam_ip = self.esp32s3_data.get("cam_ip") if self.esp32s3_data else None
@@ -432,7 +510,8 @@ class DualDataFusionEngine:
             # PARTIAL HARDWARE: ESP-12E Only
             raw_pitch = self.esp12e_data.get("pitch")
             _, cal_pitch = self.apply_calibration(None, raw_pitch)
-            status = compute_ergonomic_status(None, cal_pitch, neck_angle=neck_angle, is_slouching=is_slouching)
+            raw_status = compute_ergonomic_status(None, cal_pitch, neck_angle=neck_angle, is_slouching=is_slouching)
+            status = self.stabilizer.update(raw_status, None, cal_pitch, neck_angle=neck_angle, is_slouching=is_slouching, now=now)
 
             return {
                 "type": "telemetry",
@@ -468,7 +547,8 @@ class DualDataFusionEngine:
             raw_dist = self.esp32s3_data.get("distance")
             ai_fps = vision_fps if vision_live and vision_fps > 0 else (self.esp32s3_data.get("ai_fps") or 30.0)
             cal_dist, _ = self.apply_calibration(raw_dist, None)
-            status = compute_ergonomic_status(cal_dist, None, neck_angle=neck_angle, is_slouching=is_slouching)
+            raw_status = compute_ergonomic_status(cal_dist, None, neck_angle=neck_angle, is_slouching=is_slouching)
+            status = self.stabilizer.update(raw_status, cal_dist, None, neck_angle=neck_angle, is_slouching=is_slouching, now=now)
 
             cam_ip = self.esp32s3_data.get("cam_ip") if self.esp32s3_data else None
             cam_stream = self.esp32s3_data.get("cam_stream") if self.esp32s3_data else None
@@ -507,6 +587,7 @@ class DualDataFusionEngine:
             }
 
         else:
+            self.stabilizer.update("STANDBY", None, None, now=now)
             # ZERO-SIMULATION STANDBY
             return {
                 "type": "telemetry",

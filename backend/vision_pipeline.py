@@ -66,6 +66,8 @@ class VisionPipeline:
         self.last_annotated_jpeg: Optional[bytes] = None
         self.cached_landmarks = None
         self._force_reconnect: bool = False
+        self._frame_seq: int = 0
+        self._active_stream_clients: int = 0
 
         self.latest_metrics: Dict[str, Any] = {
             "person_detected": False,
@@ -211,6 +213,7 @@ class VisionPipeline:
                             with self._lock:
                                 self.latest_raw_frame = frame
                                 self.last_raw_jpeg = latest_jpg
+                                self._frame_seq += 1
                             self._frame_event.set()
 
             except Exception as http_err:
@@ -230,6 +233,7 @@ class VisionPipeline:
     # -------------------------------------------------------------------------
     def _inference_worker(self):
         """Asynchronously extracts pose landmarks at ~7 Hz without blocking video rendering."""
+        last_inferred_seq = -1
         while self.is_running:
             time.sleep(0.12) # ~7 Hz inference interval: lightweight on CPU!
 
@@ -237,7 +241,11 @@ class VisionPipeline:
                 continue
 
             with self._lock:
-                frame_to_detect = None if self.latest_raw_frame is None else self.latest_raw_frame.copy()
+                if self.latest_raw_frame is None or self._frame_seq == last_inferred_seq:
+                    frame_to_detect = None
+                else:
+                    frame_to_detect = self.latest_raw_frame.copy()
+                    last_inferred_seq = self._frame_seq
 
             if frame_to_detect is None:
                 continue
@@ -363,11 +371,17 @@ class VisionPipeline:
             start_t = time.time()
 
             with self._lock:
-                raw_frame = self.latest_raw_frame
-                pose_info = dict(self.cached_landmarks) if self.cached_landmarks else None
+                has_viewers = self._active_stream_clients > 0
+                raw_frame = self.latest_raw_frame if has_viewers else None
+                pose_info = dict(self.cached_landmarks) if (has_viewers and self.cached_landmarks) else None
+
+            if not has_viewers:
+                time.sleep(0.1)
+                continue
 
             if raw_frame is None:
-                time.sleep(0.03)
+                self._frame_event.wait(timeout=0.05)
+                self._frame_event.clear()
                 continue
 
             frame = raw_frame.copy()
@@ -462,15 +476,21 @@ class VisionPipeline:
         mode: 'annotated' (with MediaPipe bones) or 'raw' (pure camera feed).
         """
         placeholder = self._generate_placeholder_jpeg()
-        while self.is_running:
-            with self._lock:
-                if mode == "raw" and self.last_raw_jpeg:
-                    frame_bytes = self.last_raw_jpeg
-                else:
-                    frame_bytes = self.last_annotated_jpeg
+        with self._lock:
+            self._active_stream_clients += 1
+        try:
+            while self.is_running:
+                with self._lock:
+                    if mode == "raw" and self.last_raw_jpeg:
+                        frame_bytes = self.last_raw_jpeg
+                    else:
+                        frame_bytes = self.last_annotated_jpeg
 
-            payload = frame_bytes if frame_bytes else placeholder
-            if payload:
-                yield (b"--frame\r\n"
-                       b"Content-Type: image/jpeg\r\n\r\n" + payload + b"\r\n")
-            time.sleep(0.033) # ~30 FPS delivery
+                payload = frame_bytes if frame_bytes else placeholder
+                if payload:
+                    yield (b"--frame\r\n"
+                           b"Content-Type: image/jpeg\r\n\r\n" + payload + b"\r\n")
+                time.sleep(0.033) # ~30 FPS delivery
+        finally:
+            with self._lock:
+                self._active_stream_clients = max(0, self._active_stream_clients - 1)

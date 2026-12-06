@@ -29,8 +29,6 @@ import {
   VolumeX,
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
-import InsightsPage from '../insights/InsightsPage';
-import DevicesPage from '../devices/DevicesPage';
 import { webSerialDriver } from '../../lib/webSerial';
 import { startClientPoseTracking } from '../../lib/mediapipePose';
 import {
@@ -41,10 +39,12 @@ import {
   getOrCreateUserDevice,
   saveCalibrationOffset,
   getWIBTimestamp,
+  isLocalBackendAvailable,
+  getBackendBaseUrl,
 } from '../../lib/supabase';
 
 // Semicircular Gauge for Pitch (MPU-6050)
-function PitchGauge({ pitch = null, isDark = true }) {
+const PitchGauge = React.memo(function PitchGauge({ pitch = null, isDark = true }) {
   const displayPitch = pitch !== null && pitch !== undefined ? pitch : 0;
   const clampedPitch = Math.max(0, Math.min(45, displayPitch));
   const needleAngle = 180 - (clampedPitch / 45) * 180;
@@ -104,7 +104,7 @@ function PitchGauge({ pitch = null, isDark = true }) {
       </svg>
     </div>
   );
-}
+});
 
 // Helper to construct smooth SVG path from coordinate points
 function createSmoothPath(points) {
@@ -122,7 +122,7 @@ function createSmoothPath(points) {
 }
 
 // Real-Time Dynamic Dual Sensor Spline Graph (HC-SR04 & MPU-6050)
-function DualSensorGraph({ isDark = true, historyPoints = [], hoveredPoint, setHoveredPoint }) {
+const DualSensorGraph = React.memo(function DualSensorGraph({ isDark = true, historyPoints = [], hoveredPoint, setHoveredPoint }) {
   const containerRef = useRef(null);
   const [containerWidth, setContainerWidth] = useState(600);
   const height = 180;
@@ -348,7 +348,7 @@ function DualSensorGraph({ isDark = true, historyPoints = [], hoveredPoint, setH
       )}
     </div>
   );
-}
+});
 
 export default function TelemetryDashboard({ onNavigateTab }) {
   const { user, profile, signOut, navigateTo } = useAuth();
@@ -626,6 +626,8 @@ export default function TelemetryDashboard({ onNavigateTab }) {
   const batchBufferRef = useRef([]);
   const lastAiFpsRef = useRef(0.0);
   const prevStatusRef = useRef('STANDBY');
+  const lastUiTelemetryTsRef = useRef(0);
+  const lastSentSerialStatusRef = useRef('STANDBY');
 
   // Sync theme changes with DOM and localStorage
   const toggleTheme = () => {
@@ -653,11 +655,13 @@ export default function TelemetryDashboard({ onNavigateTab }) {
     }
   }, [isDark]);
 
-  // Initial fetch: Rolling history and events from backend
+  // Initial fetch: Rolling history and events from local backend (skipped in cloud/Vercel standalone mode)
   useEffect(() => {
+    if (!isLocalBackendAvailable()) return;
+    const baseUrl = getBackendBaseUrl();
     async function fetchInitialData() {
       try {
-        const histRes = await fetch('http://127.0.0.1:8000/api/telemetry/history');
+        const histRes = await fetch(`${baseUrl}/api/telemetry/history`);
         if (histRes.ok) {
           const histData = await histRes.json();
           if (histData?.points && Array.isArray(histData.points)) {
@@ -667,7 +671,7 @@ export default function TelemetryDashboard({ onNavigateTab }) {
       } catch { }
 
       try {
-        const evRes = await fetch('http://127.0.0.1:8000/api/telemetry/events');
+        const evRes = await fetch(`${baseUrl}/api/telemetry/events`);
         if (evRes.ok) {
           const evData = await evRes.json();
           if (Array.isArray(evData) && evData.length > 0) {
@@ -734,6 +738,60 @@ export default function TelemetryDashboard({ onNavigateTab }) {
     );
 
     if (isLiveHardware) {
+      // Update session stats & DB batch buffer accurately on every valid frame
+      telemetryStatsRef.current.total += 1;
+      if (currentStatus === 'AMAN' || currentStatus === 'SAFE') telemetryStatsRef.current.aman += 1;
+
+      ensureSessionActive();
+
+      // 1. Instant Real-Time Alert (<16ms) on DANGER Transition
+      if ((currentStatus === 'BAHAYA' || currentStatus === 'DANGER') && prevStatusRef.current !== 'BAHAYA' && prevStatusRef.current !== 'DANGER') {
+        if (activeSessionIdRef.current) {
+          const alertDist = curDist !== null ? `${curDist.toFixed(1)} cm` : '--';
+          const alertPitch = curPitch !== null ? `${curPitch.toFixed(1)}°` : '--';
+          insertPostureAuditLog(
+            activeSessionIdRef.current,
+            'TRANSITION_TO_DANGER',
+            `DANGER posture detected: Pitch ${alertPitch}, Distance ${alertDist}`,
+            'CRITICAL'
+          );
+        }
+      }
+      const statusTransitioned = prevStatusRef.current !== currentStatus;
+      prevStatusRef.current = currentStatus;
+
+      // Slouching ("Membungkuk") Audit Event Alert
+      if (data.is_slouching && !prevSlouchRef.current) {
+        if (activeSessionIdRef.current) {
+          insertPostureAuditLog(
+            activeSessionIdRef.current,
+            'SLOUCH_DETECTED',
+            `MediaPipe camera validator detected slouching/kyphosis (Neck: ${data.neck_angle || '--'}°)`,
+            'CRITICAL'
+          );
+        }
+      }
+      prevSlouchRef.current = Boolean(data.is_slouching);
+
+      // 2. Telemetry Batching Buffer (5s DB window)
+      if (curDist !== null || curPitch !== null) {
+        const point = {
+          distance: curDist,
+          pitch: curPitch,
+          postur_status: currentStatus,
+          ai_fps: lastAiFpsRef.current || 0.0,
+          created_at: getWIBTimestamp(),
+        };
+        batchBufferRef.current.push(point);
+      }
+
+      // 3. Throttle React UI re-renders to ~15 Hz (65ms), bypassing immediately on status change
+      const nowUi = Date.now();
+      if (!statusTransitioned && nowUi - lastUiTelemetryTsRef.current < 65) {
+        return;
+      }
+      lastUiTelemetryTsRef.current = nowUi;
+
       setHardwareMode('HARDWARE');
       setPostureStatus(currentStatus);
 
@@ -777,53 +835,6 @@ export default function TelemetryDashboard({ onNavigateTab }) {
       if (data.timestamp) {
         const lat = Math.max(2, Math.round(Date.now() - data.timestamp));
         setLatencyMs(lat);
-      }
-
-      // Update session stats
-      telemetryStatsRef.current.total += 1;
-      if (currentStatus === 'AMAN' || currentStatus === 'SAFE') telemetryStatsRef.current.aman += 1;
-
-      // Ensure active session exists in DB
-      ensureSessionActive();
-
-      // 1. Instant Real-Time Alert (<16ms) on DANGER Transition
-      if ((currentStatus === 'BAHAYA' || currentStatus === 'DANGER') && prevStatusRef.current !== 'BAHAYA' && prevStatusRef.current !== 'DANGER') {
-        if (activeSessionIdRef.current) {
-          const alertDist = curDist !== null ? `${curDist.toFixed(1)} cm` : '--';
-          const alertPitch = curPitch !== null ? `${curPitch.toFixed(1)}°` : '--';
-          insertPostureAuditLog(
-            activeSessionIdRef.current,
-            'TRANSITION_TO_DANGER',
-            `DANGER posture detected: Pitch ${alertPitch}, Distance ${alertDist}`,
-            'CRITICAL'
-          );
-        }
-      }
-      prevStatusRef.current = currentStatus;
-
-      // Slouching ("Membungkuk") Audit Event Alert
-      if (data.is_slouching && !prevSlouchRef.current) {
-        if (activeSessionIdRef.current) {
-          insertPostureAuditLog(
-            activeSessionIdRef.current,
-            'SLOUCH_DETECTED',
-            `MediaPipe camera validator detected slouching/kyphosis (Neck: ${data.neck_angle || '--'}°)`,
-            'CRITICAL'
-          );
-        }
-      }
-      prevSlouchRef.current = Boolean(data.is_slouching);
-
-      // 2. Telemetry Batching Buffer (1-2s window)
-      if (curDist !== null || curPitch !== null) {
-        const point = {
-          distance: curDist,
-          pitch: curPitch,
-          postur_status: currentStatus,
-          ai_fps: lastAiFpsRef.current || 0.0,
-          created_at: getWIBTimestamp(),
-        };
-        batchBufferRef.current.push(point);
       }
 
       // Append to local rolling graph buffer (throttled to 10 Hz)
@@ -907,10 +918,16 @@ export default function TelemetryDashboard({ onNavigateTab }) {
     };
   }, [ensureSessionActive, processTelemetryPacket]);
 
-  // Two-way Web Serial actuator synchronization
-  // Whenever postureStatus updates (e.g. from AI camera or backend fusion), sync to ESP32-S3
+  // Two-way Web Serial actuator synchronization (only dispatches on status change)
   useEffect(() => {
-    if (webSerialDriver && webSerialDriver.isConnected && postureStatus && postureStatus !== 'STANDBY') {
+    if (
+      webSerialDriver &&
+      webSerialDriver.isConnected &&
+      postureStatus &&
+      postureStatus !== 'STANDBY' &&
+      lastSentSerialStatusRef.current !== postureStatus
+    ) {
+      lastSentSerialStatusRef.current = postureStatus;
       webSerialDriver.sendCommand(`STATUS:${postureStatus}`);
     }
   }, [postureStatus]);
@@ -1102,25 +1119,27 @@ export default function TelemetryDashboard({ onNavigateTab }) {
         await webSerialDriver.sendCommand('CMD:CALIBRATE');
       }
 
-      // 2. Notify Python backend calibration endpoint if online
-      try {
-        const res = await fetch('http://127.0.0.1:8000/api/telemetry/calibrate', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            user_id: user?.id,
-            target_distance: 50.0,
-          }),
-        });
+      // 2. Notify local Python backend calibration endpoint if online
+      if (isLocalBackendAvailable()) {
+        try {
+          const res = await fetch(`${getBackendBaseUrl()}/api/telemetry/calibrate`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              user_id: user?.id,
+              target_distance: 50.0,
+            }),
+          });
 
-        if (res.ok) {
-          const result = await res.json();
-          if (user?.id) {
-            await saveCalibrationOffset(user.id, result.calibration);
+          if (res.ok) {
+            const result = await res.json();
+            if (user?.id) {
+              await saveCalibrationOffset(user.id, result.calibration);
+            }
           }
+        } catch {
+          // Backend offline (e.g. running standalone on Vercel) - hardware zero tare is active
         }
-      } catch {
-        // Backend offline (e.g. running standalone on Vercel) - hardware zero tare is active
       }
 
       const newLog = {
