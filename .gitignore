@@ -43,3 +43,9 @@ firmware/.pio/
 *.sw?
 .DS_Store
 Thumbs.db
+
+# Generated Benchmark Reports
+benchmarks/lighthouse-reports/
+benchmarks/k6-*.json
+benchmarks/*.jtl
+benchmarks/jmeter-report-*/
