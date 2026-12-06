@@ -153,8 +153,11 @@ export default function InsightsPage({ onNavigateTab }) {
           <div className="w-11 h-11 rounded-full overflow-hidden flex items-center justify-center bg-gradient-to-br from-[#28293F] to-[#9764E9] shadow-md shadow-[#9764E9]/20 shrink-0 border border-purple-400/20">
             {!logoError ? (
               <img
-                src="/assets/logo tegar background gradient.png"
+                src="/assets/logo-tegar.webp"
                 alt="TEGAR Logo"
+                width="44"
+                height="44"
+                decoding="async"
                 className="w-full h-full object-cover"
                 onError={() => setLogoError(true)}
               />

@@ -20,8 +20,11 @@ export default function AuthLayout() {
         >
           {!logoError ? (
             <img
-              src="/assets/logo tegar background gradient.png"
+              src="/assets/logo-tegar.webp"
               alt="TEGAR Logo"
+              width="48"
+              height="48"
+              decoding="async"
               onError={() => setLogoError(true)}
               className="w-full h-full object-cover"
             />
